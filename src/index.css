@@ -38,6 +38,11 @@
   --score-orange: 251 146 60;    /* orange-400 */
   --score-red: 248 113 113;      /* red-400 */
   --score-green: 74 222 128;     /* green-400 */
+
+  /* Kalenderstatus (v2) */
+  --cal-complete: 74 196 125;    /* smakfull grønn, svart tekst */
+  --cal-incomplete: 196 149 24;  /* mørk gul / oker, mørk tekst */
+  --cal-missing: 184 78 20;      /* mørk oransje, hvit tekst */
 }
 
 :root.light {
@@ -70,6 +75,11 @@
   --score-orange: 234 88 12;     /* orange-600 */
   --score-red: 220 38 38;        /* red-600 */
   --score-green: 22 163 74;      /* green-600 */
+
+  /* Kalenderstatus (v2) – lys tema */
+  --cal-complete: 74 210 130;    /* smakfull grønn, svart tekst */
+  --cal-incomplete: 217 166 28;  /* oker, mørk tekst */
+  --cal-missing: 194 87 26;      /* mørk oransje, hvit tekst */
 }
 
 @layer base {

@@ -1,22 +1,45 @@
-import type { ActivityType, BodyPart, Category, DayEntry, PainEntry } from './types';
+import type { Category, DailyEntry, InjuryEntry, PainEntry, SessionEntry } from './types';
 
-/** Supabase-rad slik den lagres i databasen (hybrid struktur). */
-export interface DayEntryRow {
-  id: string;
+/** Supabase-rad for tabellen `belast.sessions`. */
+export interface SessionRow {
+  id: string; // uuid
   user_id: string;
   date: string; // yyyy-MM-dd
-  activities: ActivityType[]; // tekstnøkler, f.eks. "kamp_akademi"
-  load: number | null;
+  activity: string;
+  rpe: number; // 1–10
   duration_min: number | null;
-  sleep_score: number | null;
-  nutrition_score: number | null;
   note: string | null;
-  pains: PainEntry[]; // jsonb
   updated_at: string; // ISO
   deleted: boolean;
 }
 
-/** Supabase-rad for dimensjonstabellen `categories`. */
+/** Supabase-rad for tabellen `belast.injuries`. */
+export interface InjuryRow {
+  id: string; // uuid
+  user_id: string;
+  date: string; // yyyy-MM-dd
+  body_part: string;
+  pain: number; // 1–10
+  note: string | null;
+  updated_at: string; // ISO
+  deleted: boolean;
+}
+
+/** Supabase-rad for tabellen `belast.daily_entries`. */
+export interface DailyEntryRow {
+  id: string; // uuid
+  user_id: string;
+  date: string; // yyyy-MM-dd
+  sleep_score: number | null;
+  sleep_hours: number | null;
+  nutrition_score: number | null;
+  rest_day: boolean;
+  note: string | null;
+  updated_at: string; // ISO
+  deleted: boolean;
+}
+
+/** Supabase-rad for dimensjonstabellen `belast.categories`. */
 export interface CategoryRow {
   id: string; // uuid
   user_id: string;
@@ -28,44 +51,111 @@ export interface CategoryRow {
   updated_at: string;
 }
 
-/** Konverterer lokal DayEntry → database-rad (uten id/user_id, settes ved upsert). */
-export function entryToRow(entry: DayEntry, userId: string): Omit<DayEntryRow, 'id'> {
+export function sessionToRow(session: SessionEntry, userId: string): SessionRow {
   return {
+    id: session.id,
+    user_id: userId,
+    date: session.date,
+    activity: session.activity,
+    rpe: session.rpe,
+    duration_min: session.durationMin ?? null,
+    note: session.note?.trim() ? session.note : null,
+    updated_at: session.updatedAt,
+    deleted: false
+  };
+}
+
+export function rowToSession(row: SessionRow): SessionEntry {
+  return {
+    id: row.id,
+    date: row.date,
+    activity: row.activity,
+    rpe: row.rpe,
+    durationMin: row.duration_min ?? undefined,
+    note: row.note ?? undefined,
+    updatedAt: row.updated_at
+  };
+}
+
+export function injuryToRow(injury: InjuryEntry, userId: string): InjuryRow {
+  return {
+    id: injury.id,
+    user_id: userId,
+    date: injury.date,
+    body_part: injury.bodyPart,
+    pain: injury.pain,
+    note: injury.note?.trim() ? injury.note : null,
+    updated_at: injury.updatedAt,
+    deleted: false
+  };
+}
+
+export function rowToInjury(row: InjuryRow): InjuryEntry {
+  return {
+    id: row.id,
+    date: row.date,
+    bodyPart: row.body_part,
+    pain: row.pain,
+    note: row.note ?? undefined,
+    updatedAt: row.updated_at
+  };
+}
+
+export function dailyToRow(entry: DailyEntry, userId: string): DailyEntryRow {
+  return {
+    id: entry.id,
     user_id: userId,
     date: entry.date,
-    activities: entry.activities,
-    load: entry.load,
-    duration_min: entry.durationMin ?? null,
     sleep_score: entry.sleepScore ?? null,
+    sleep_hours: entry.sleepHours ?? null,
     nutrition_score: entry.nutritionScore ?? null,
-    note: entry.note ?? null,
-    pains: entry.pains,
+    rest_day: Boolean(entry.restDay),
+    note: entry.note?.trim() ? entry.note : null,
     updated_at: entry.updatedAt,
     deleted: false
   };
 }
 
-/** Konverterer database-rad → lokal DayEntry. */
-export function rowToEntry(row: DayEntryRow): DayEntry {
+export function rowToDaily(row: DailyEntryRow): DailyEntry {
   return {
-    id: row.date,
+    id: row.id,
     date: row.date,
-    activities: row.activities,
-    load: row.load,
-    durationMin: row.duration_min ?? undefined,
     sleepScore: row.sleep_score ?? undefined,
+    sleepHours: row.sleep_hours ?? undefined,
     nutritionScore: row.nutrition_score ?? undefined,
-    pains: row.pains,
+    restDay: Boolean(row.rest_day),
     note: row.note ?? undefined,
+    updatedAt: row.updated_at
+  };
+}
+
+export function categoryToRow(category: Category, userId: string): Omit<CategoryRow, 'id'> {
+  return {
+    user_id: userId,
+    kind: category.kind,
+    key: category.key,
+    label: category.label,
+    sort_order: category.sortOrder,
+    active: category.active,
+    updated_at: category.updatedAt
+  };
+}
+
+export function rowToCategory(row: CategoryRow): Category {
+  return {
+    userId: row.user_id,
+    kind: row.kind,
+    key: row.key,
+    label: row.label,
+    sortOrder: row.sort_order,
+    active: row.active,
     updatedAt: row.updated_at
   };
 }
 
 /**
  * Robust dyp-sammenligning av vilkårlige verdier (objekter, arrayer, primitiver).
- * Rekkefølgen på nøkler i objekter er irrelevant — viktig fordi Postgres
- * jsonb alltid returnerer nøkler i alfabetisk rekkefølge, mens lokalt
- * JSON.stringify kan ha en annen rekkefølge.
+ * Rekkefølgen på nøkler i objekter er irrelevant (Postgres jsonb sorterer alfabetisk).
  */
 export function deepEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -80,54 +170,47 @@ export function deepEqual(a: unknown, b: unknown): boolean {
     const aKeys = Object.keys(a as Record<string, unknown>);
     const bKeys = Object.keys(b as Record<string, unknown>);
     if (aKeys.length !== bKeys.length) return false;
-    return aKeys.every((k) =>
-      Object.prototype.hasOwnProperty.call(b, k) &&
-      deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])
+    return aKeys.every(
+      (k) =>
+        Object.prototype.hasOwnProperty.call(b, k) &&
+        deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])
     );
   }
   return false;
 }
 
-/** Konverterer lokal kategori → database-rad (uten id, settes ved upsert). */
-export function categoryToRow(category: Category, userId: string): Omit<CategoryRow, 'id'> {
-  return {
-    user_id: userId,
-    kind: category.kind,
-    key: category.key,
-    label: category.label,
-    sort_order: category.sortOrder,
-    active: category.active,
-    updated_at: category.updatedAt
-  };
-}
+const normNote = (n?: string | null): string | null => (n && n.trim() ? n.trim() : null);
 
-/** Konverterer database-rad → lokal kategori. */
-export function rowToCategory(row: CategoryRow): Category {
-  return {
-    userId: row.user_id,
-    kind: row.kind,
-    key: row.key,
-    label: row.label,
-    sortOrder: row.sort_order,
-    active: row.active,
-    updatedAt: row.updated_at
-  };
-}
-
-/** Sammenligner to versjoner av samme dag — true hvis like (for konfliktsjekk). */
-export function sameDayContent(a: DayEntry, b: DayEntry): boolean {
+export function sameSessionContent(a: SessionEntry, b: SessionEntry): boolean {
   return (
-    (a.load ?? null) === (b.load ?? null) &&
-    a.durationMin === b.durationMin &&
-    (a.sleepScore ?? null) === (b.sleepScore ?? null) &&
-    (a.nutritionScore ?? null) === (b.nutritionScore ?? null) &&
-    a.note === b.note &&
-    deepEqual(a.activities, b.activities) &&
-    deepEqual(a.pains, b.pains)
+    a.date === b.date &&
+    a.activity === b.activity &&
+    a.rpe === b.rpe &&
+    (a.durationMin ?? null) === (b.durationMin ?? null) &&
+    normNote(a.note) === normNote(b.note)
   );
 }
 
-/** Sammenligner to kategoriversjoner (innhold, ikke tidsstempel). */
+export function sameInjuryContent(a: InjuryEntry, b: InjuryEntry): boolean {
+  return (
+    a.date === b.date &&
+    a.bodyPart === b.bodyPart &&
+    a.pain === b.pain &&
+    normNote(a.note) === normNote(b.note)
+  );
+}
+
+export function sameDailyContent(a: DailyEntry, b: DailyEntry): boolean {
+  return (
+    a.date === b.date &&
+    (a.sleepScore ?? null) === (b.sleepScore ?? null) &&
+    (a.sleepHours ?? null) === (b.sleepHours ?? null) &&
+    (a.nutritionScore ?? null) === (b.nutritionScore ?? null) &&
+    Boolean(a.restDay) === Boolean(b.restDay) &&
+    normNote(a.note) === normNote(b.note)
+  );
+}
+
 export function sameCategoryContent(a: Category, b: Category): boolean {
   return (
     a.kind === b.kind &&
@@ -138,7 +221,7 @@ export function sameCategoryContent(a: Category, b: Category): boolean {
   );
 }
 
-/** Typesikker cast for pains fra jsonb (validerer struktur). */
+/** Typesikker cast for pains fra legacy jsonb-backups (validerer struktur). */
 export function parsePains(raw: unknown): PainEntry[] {
   if (!Array.isArray(raw)) return [];
   return raw.filter(

@@ -1,46 +1,44 @@
 import { supabase } from './supabase';
 import { getUserId } from './auth';
 import {
-  db,
-  getAllEntries,
-  getDirtySyncMeta,
-  markSynced,
-  hardDeleteEntry,
   addConflict,
+  db,
+  getDirtySyncMeta,
   getSyncMeta,
+  hardDeleteEntity,
   kvGet,
-  kvSet
+  kvSet,
+  markSynced
 } from './db';
 import {
+  getCategoryRow,
   getDirtyCategories,
   markCategorySynced,
-  getCategoryRow,
   saveCategoryRowFromCloud
 } from './categories';
 import {
-  entryToRow,
-  rowToEntry,
-  sameDayContent,
   categoryToRow,
+  dailyToRow,
+  injuryToRow,
   rowToCategory,
+  rowToDaily,
+  rowToInjury,
+  rowToSession,
   sameCategoryContent,
-  type DayEntryRow,
-  type CategoryRow
+  sameDailyContent,
+  sameInjuryContent,
+  sameSessionContent,
+  sessionToRow,
+  type CategoryRow,
+  type DailyEntryRow,
+  type InjuryRow,
+  type SessionRow
 } from './supabaseTypes';
-import { migrateLegacyActivityKeys, migrateRestDayLoadToNull } from './migrations';
-import type { Category, DayEntry } from './types';
+import type { Category, DailyEntry, InjuryEntry, SessionEntry, V2Data } from './types';
 
 /**
- * Synkronisering mellom lokal IndexedDB og Supabase.
- *
- * Modell: lokal-first. Appen skriver alltid lokalt først (fungerer offline).
- * Synk kjører i bakgrunnen: push (dirty → sky), pull (sky → lokal),
- * og realtime-abonnement for endringer fra andre enheter.
- *
- * Konfliktregel: sist-skrevet-vinner (updated_at). Taperen arkiveres
- * i conflicts-tabellen og kan inspiseres/gjenopprettes manuelt.
- *
- * Kategorier synkroniseres på samme måte (egen tabell), med samme regel.
+ * Lokal-first synkronisering for Belast v2 (sessions, injuries, daily_entries, categories).
+ * Eksisterende v1-tabeller (day_entries) røres aldri.
  */
 
 export type SyncStatus = 'idle' | 'syncing' | 'error' | 'offline';
@@ -55,8 +53,6 @@ export interface SyncState {
 type Listener = (state: SyncState) => void;
 
 const LAST_SYNC_KEY = 'sync:lastSyncAt';
-
-/** Øvre grense for én synk-runde — hindrer at appen henger i «Synkroniserer…». */
 const SYNC_TIMEOUT_MS = 20_000;
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -68,14 +64,9 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   ]);
 }
 
-/**
- * Oversetter tekniske Supabase/Postgres-feil til norsk, brukervennlig melding.
- * 42P01 = undefined_table (tabellen finnes ikke — schema.sql ikke kjørt).
- * 42501 = insufficient_privilege (RLS-policy mangler).
- */
 function friendlySyncError(scope: string, rawMsg: string): string {
   if (rawMsg.includes('42P01') || /relation .* does not exist/i.test(rawMsg)) {
-    return `${scope}: tabell mangler i skyen — kjør supabase/schema.sql i SQL Editor`;
+    return `${scope}: tabell mangler i skyen — kjør supabase/migrations/005_v2_tables.sql`;
   }
   if (rawMsg.includes('42501') || /permission denied/i.test(rawMsg)) {
     return `${scope}: mangler tilgang (RLS) — sjekk policyer i Supabase`;
@@ -124,26 +115,15 @@ class SyncManager {
   }
 
   private async countPending(): Promise<number> {
-    const days = (await getDirtySyncMeta()).length;
+    const entities = (await getDirtySyncMeta()).length;
     const cats = (await getDirtyCategories()).length;
-    return days + cats;
+    return entities + cats;
   }
 
-  /** Kjører én-gangs migreringer (gamle aktivitetsnøkler, hviledag-load). */
   async runMigrations(): Promise<void> {
-    const save = async (entry: DayEntry) => {
-      await db.days.put({ ...entry, id: entry.date });
-      await db.syncMeta.put({ date: entry.date, syncedAt: '', dirty: true, deleted: false });
-    };
-    const changed =
-      (await migrateLegacyActivityKeys(getAllEntries, save)) +
-      (await migrateRestDayLoadToNull(getAllEntries, save));
-    if (changed > 0) {
-      this.setState({ pendingPush: await this.countPending() });
-    }
+    // Datamigrering utføres på serversiden i Supabase (006_migrate_day_entries_to_v2.sql).
   }
 
-  /** Hovedinngang: kjør full synk (push + pull). Kalles ved innlogging, nettilkobling, og etter hver lagring. */
   async sync(): Promise<void> {
     if (this.syncing) return;
     const userId = await getUserId();
@@ -154,16 +134,16 @@ class SyncManager {
     }
     this.syncing = true;
     this.setState({ status: 'syncing', lastError: null });
-    // Feil fra kategorier samles her — dag-synken skal aldri ta ned resten,
-    // men brukeren skal se at noe feilet (ellers sitter man igjen med «Venter på synk»).
     const softErrors: string[] = [];
     try {
-      // Watchdog: synken skal aldri kunne henge appen i «Synkroniserer…»-modus
       await withTimeout(
         (async () => {
-          await this.push(userId);
-          await this.pull(userId);
-          // Kategorisynk er «best effort» — skal aldri ta ned dag-synken
+          await this.pushSessions(userId);
+          await this.pushInjuries(userId);
+          await this.pushDailyEntries(userId);
+          await this.pullSessions(userId);
+          await this.pullInjuries(userId);
+          await this.pullDailyEntries(userId);
           try {
             await this.pushCategories(userId);
             await this.pullCategories(userId);
@@ -176,17 +156,18 @@ class SyncManager {
         SYNC_TIMEOUT_MS,
         'Synkronisering'
       );
-      await kvSet(LAST_SYNC_KEY, new Date().toISOString());
+      const now = new Date().toISOString();
+      await kvSet(LAST_SYNC_KEY, now);
       this.setState({
         status: softErrors.length > 0 ? 'error' : 'idle',
-        lastSyncAt: new Date().toISOString(),
+        lastSyncAt: now,
         lastError: softErrors.length > 0 ? softErrors.join(' · ') : null,
         pendingPush: await this.countPending()
       });
     } catch (e) {
       this.setState({
         status: 'error',
-        lastError: e instanceof Error ? e.message : 'Ukjent synkfeil',
+        lastError: e instanceof Error ? friendlySyncError('Synk', e.message) : 'Ukjent synkfeil',
         pendingPush: await this.countPending()
       });
     } finally {
@@ -194,115 +175,262 @@ class SyncManager {
     }
   }
 
-  /** Push alle dirty rader til skyen (upsert + tombstones). */
-  private async push(userId: string): Promise<void> {
-    const dirty = await getDirtySyncMeta();
+  private async pushSessions(userId: string): Promise<void> {
+    const dirty = (await getDirtySyncMeta()).filter((m) => m.entityType === 'session');
     for (const meta of dirty) {
       if (meta.deleted) {
-        // Tombstone: upsert rad med deleted=true, eller hard delete i sky.
-        // Vi bruker deleted-flagget slik at sletting synkroniseres til andre enheter.
-        const { error } = await supabase.from('day_entries').upsert({
-          user_id: userId,
-          date: meta.date,
-          activities: [],
-          load: null,
-          duration_min: null,
-          sleep_score: null,
-          nutrition_score: null,
-          note: null,
-          pains: [],
-          updated_at: new Date().toISOString(),
-          deleted: true
-        }, { onConflict: 'user_id,date' });
-        if (error) throw new Error(`Push sletting feilet (${meta.date}): ${error.message}`);
-        await markSynced(meta.date, true);
+        // Gyldig rpe=1 plassholder for å tilfredsstille CHECK (rpe between 1 and 10)
+        const { error } = await supabase.from('sessions').upsert(
+          {
+            id: meta.entityId,
+            user_id: userId,
+            date: '1970-01-01',
+            activity: '',
+            rpe: 1,
+            duration_min: null,
+            note: null,
+            updated_at: new Date().toISOString(),
+            deleted: true
+          },
+          { onConflict: 'id' }
+        );
+        if (error) throw new Error(`Push slett økt feilet: ${error.message}`);
+        await markSynced('session', meta.entityId, true);
         continue;
       }
-      const entry = await db.days.get(meta.date);
-      if (!entry) {
-        await markSynced(meta.date, true);
+      const session = await db.sessions.get(meta.entityId);
+      if (!session) {
+        await markSynced('session', meta.entityId, true);
         continue;
       }
-      const row = entryToRow(entry, userId);
       const { error } = await supabase
-        .from('day_entries')
-        .upsert(row, { onConflict: 'user_id,date' });
-      if (error) throw new Error(`Push feilet (${meta.date}): ${error.message}`);
-      await markSynced(meta.date, false);
+        .from('sessions')
+        .upsert(sessionToRow(session, userId), { onConflict: 'id' });
+      if (error) throw new Error(`Push økt feilet (${session.date}): ${error.message}`);
+      await markSynced('session', meta.entityId, false);
     }
   }
 
-  /** Pull alle rader fra skyen som er nyere enn vår sist synkroniserte versjon. */
-  private async pull(userId: string): Promise<void> {
+  private async pushInjuries(userId: string): Promise<void> {
+    const dirty = (await getDirtySyncMeta()).filter((m) => m.entityType === 'injury');
+    for (const meta of dirty) {
+      if (meta.deleted) {
+        // Gyldig pain=1 plassholder for å tilfredsstille CHECK (pain between 1 and 10)
+        const { error } = await supabase.from('injuries').upsert(
+          {
+            id: meta.entityId,
+            user_id: userId,
+            date: '1970-01-01',
+            body_part: '',
+            pain: 1,
+            note: null,
+            updated_at: new Date().toISOString(),
+            deleted: true
+          },
+          { onConflict: 'id' }
+        );
+        if (error) throw new Error(`Push slett skade feilet: ${error.message}`);
+        await markSynced('injury', meta.entityId, true);
+        continue;
+      }
+      const injury = await db.injuries.get(meta.entityId);
+      if (!injury) {
+        await markSynced('injury', meta.entityId, true);
+        continue;
+      }
+      const { error } = await supabase
+        .from('injuries')
+        .upsert(injuryToRow(injury, userId), { onConflict: 'id' });
+      if (error) throw new Error(`Push skade feilet (${injury.date}): ${error.message}`);
+      await markSynced('injury', meta.entityId, false);
+    }
+  }
+
+  private async pushDailyEntries(userId: string): Promise<void> {
+    const dirty = (await getDirtySyncMeta()).filter((m) => m.entityType === 'daily');
+    for (const meta of dirty) {
+      if (meta.deleted) {
+        const { error } = await supabase.from('daily_entries').upsert(
+          {
+            user_id: userId,
+            date: meta.entityId,
+            sleep_score: null,
+            sleep_hours: null,
+            nutrition_score: null,
+            rest_day: false,
+            note: null,
+            updated_at: new Date().toISOString(),
+            deleted: true
+          },
+          { onConflict: 'user_id,date' }
+        );
+        if (error) throw new Error(`Push slett dag feilet (${meta.entityId}): ${error.message}`);
+        await markSynced('daily', meta.entityId, true);
+        continue;
+      }
+      const entry = await db.dailyEntries.get(meta.entityId);
+      if (!entry) {
+        await markSynced('daily', meta.entityId, true);
+        continue;
+      }
+      const { error } = await supabase
+        .from('daily_entries')
+        .upsert(dailyToRow(entry, userId), { onConflict: 'user_id,date' });
+      if (error) throw new Error(`Push dag feilet (${entry.date}): ${error.message}`);
+      await markSynced('daily', meta.entityId, false);
+    }
+  }
+
+  private async pullSessions(userId: string): Promise<void> {
     const { data, error } = await supabase
-      .from('day_entries')
+      .from('sessions')
       .select('*')
       .eq('user_id', userId)
       .order('date', { ascending: true });
-    if (error) throw new Error(`Pull feilet: ${error.message}`);
+    if (error) throw new Error(`Pull økter feilet: ${error.message}`);
     if (!data) return;
 
-    for (const raw of data as DayEntryRow[]) {
-      const cloudEntry = rowToEntry({ ...raw, pains: raw.pains ?? [] });
-      const meta = await getSyncMeta(raw.date);
-      const local = await db.days.get(raw.date);
+    for (const raw of data as SessionRow[]) {
+      const cloud = rowToSession(raw);
+      const meta = await getSyncMeta('session', raw.id);
+      const local = await db.sessions.get(raw.id);
 
       if (raw.deleted) {
-        // Sletting i skyen → slett lokalt (hvis ikke lokal er dirty og nyere)
-        if (local && meta?.dirty && new Date(local.updatedAt) > new Date(raw.updated_at)) {
-          continue; // lokal endring vinner, vil pushes tilbake
-        }
-        if (local) await hardDeleteEntry(raw.date);
+        if (local && meta?.dirty && new Date(local.updatedAt) > new Date(raw.updated_at)) continue;
+        if (local) await hardDeleteEntity('session', raw.id);
         continue;
       }
-
       if (!local) {
-        // Finnes ikke lokalt → skriv fra sky
-        await db.days.put(cloudEntry);
-        await markSynced(raw.date, false);
+        if (meta?.deleted && meta.dirty) continue;
+        await db.sessions.put(cloud);
+        await markSynced('session', raw.id, false);
         continue;
       }
-
       if (meta?.dirty) {
-        // Lokal endring ikke synket — sammenlign tidstempler
-        if (new Date(local.updatedAt) > new Date(raw.updated_at)) {
-          continue; // lokal vinner, vil pushes neste runde
-        }
+        if (new Date(local.updatedAt) > new Date(raw.updated_at)) continue;
         if (new Date(local.updatedAt) < new Date(raw.updated_at)) {
-          // Sky vinner — men arkiver lokal versjon først (konflikt)
-          if (!sameDayContent(local, cloudEntry)) {
+          if (!sameSessionContent(local, cloud)) {
             await addConflict({
+              entityType: 'session',
               date: raw.date,
               detectedAt: new Date().toISOString(),
-              localEntry: local,
-              cloudEntry,
+              localSummary: `${local.activity} RPE ${local.rpe}`,
+              cloudSummary: `${cloud.activity} RPE ${cloud.rpe}`,
               resolution: 'cloud'
             });
           }
-          await db.days.put(cloudEntry);
-          await markSynced(raw.date, false);
+          await db.sessions.put(cloud);
+          await markSynced('session', raw.id, false);
         }
         continue;
       }
-
-      // Ikke dirty lokalt — ta sky-versjonen hvis nyere
       if (new Date(raw.updated_at) > new Date(local.updatedAt)) {
-        if (!sameDayContent(local, cloudEntry)) {
-          await addConflict({
-            date: raw.date,
-            detectedAt: new Date().toISOString(),
-            localEntry: local,
-            cloudEntry,
-            resolution: 'cloud'
-          });
-        }
-        await db.days.put(cloudEntry);
-        await markSynced(raw.date, false);
+        await db.sessions.put(cloud);
+        await markSynced('session', raw.id, false);
       }
     }
   }
 
-  /** Push dirty kategorier til skyen. Samler feil — én feil stopper ikke resten. */
+  private async pullInjuries(userId: string): Promise<void> {
+    const { data, error } = await supabase
+      .from('injuries')
+      .select('*')
+      .eq('user_id', userId)
+      .order('date', { ascending: true });
+    if (error) throw new Error(`Pull skader feilet: ${error.message}`);
+    if (!data) return;
+
+    for (const raw of data as InjuryRow[]) {
+      const cloud = rowToInjury(raw);
+      const meta = await getSyncMeta('injury', raw.id);
+      const local = await db.injuries.get(raw.id);
+
+      if (raw.deleted) {
+        if (local && meta?.dirty && new Date(local.updatedAt) > new Date(raw.updated_at)) continue;
+        if (local) await hardDeleteEntity('injury', raw.id);
+        continue;
+      }
+      if (!local) {
+        if (meta?.deleted && meta.dirty) continue;
+        await db.injuries.put(cloud);
+        await markSynced('injury', raw.id, false);
+        continue;
+      }
+      if (meta?.dirty) {
+        if (new Date(local.updatedAt) > new Date(raw.updated_at)) continue;
+        if (new Date(local.updatedAt) < new Date(raw.updated_at)) {
+          if (!sameInjuryContent(local, cloud)) {
+            await addConflict({
+              entityType: 'injury',
+              date: raw.date,
+              detectedAt: new Date().toISOString(),
+              localSummary: `${local.bodyPart} smerte ${local.pain}`,
+              cloudSummary: `${cloud.bodyPart} smerte ${cloud.pain}`,
+              resolution: 'cloud'
+            });
+          }
+          await db.injuries.put(cloud);
+          await markSynced('injury', raw.id, false);
+        }
+        continue;
+      }
+      if (new Date(raw.updated_at) > new Date(local.updatedAt)) {
+        await db.injuries.put(cloud);
+        await markSynced('injury', raw.id, false);
+      }
+    }
+  }
+
+  private async pullDailyEntries(userId: string): Promise<void> {
+    const { data, error } = await supabase
+      .from('daily_entries')
+      .select('*')
+      .eq('user_id', userId)
+      .order('date', { ascending: true });
+    if (error) throw new Error(`Pull dagsregistreringer feilet: ${error.message}`);
+    if (!data) return;
+
+    for (const raw of data as DailyEntryRow[]) {
+      const cloud = rowToDaily(raw);
+      const meta = await getSyncMeta('daily', raw.date);
+      const local = await db.dailyEntries.get(raw.date);
+
+      if (raw.deleted) {
+        if (local && meta?.dirty && new Date(local.updatedAt) > new Date(raw.updated_at)) continue;
+        if (local) await hardDeleteEntity('daily', raw.date);
+        continue;
+      }
+      if (!local) {
+        if (meta?.deleted && meta.dirty) continue;
+        await db.dailyEntries.put(cloud);
+        await markSynced('daily', raw.date, false);
+        continue;
+      }
+      if (meta?.dirty) {
+        if (new Date(local.updatedAt) > new Date(raw.updated_at)) continue;
+        if (new Date(local.updatedAt) < new Date(raw.updated_at)) {
+          if (!sameDailyContent(local, cloud)) {
+            await addConflict({
+              entityType: 'daily',
+              date: raw.date,
+              detectedAt: new Date().toISOString(),
+              localSummary: `søvn ${local.sleepScore ?? '–'} / ${local.sleepHours ?? '–'}t, næring ${local.nutritionScore ?? '–'}`,
+              cloudSummary: `søvn ${cloud.sleepScore ?? '–'} / ${cloud.sleepHours ?? '–'}t, næring ${cloud.nutritionScore ?? '–'}`,
+              resolution: 'cloud'
+            });
+          }
+          await db.dailyEntries.put(cloud);
+          await markSynced('daily', raw.date, false);
+        }
+        continue;
+      }
+      if (new Date(raw.updated_at) > new Date(local.updatedAt)) {
+        await db.dailyEntries.put(cloud);
+        await markSynced('daily', raw.date, false);
+      }
+    }
+  }
+
   private async pushCategories(userId: string): Promise<void> {
     const dirty = await getDirtyCategories();
     const errors: string[] = [];
@@ -313,7 +441,7 @@ class SyncManager {
         .upsert(row, { onConflict: 'user_id,kind,key' });
       if (error) {
         errors.push(`kategori ${cat.kind}/${cat.key}: ${error.message}`);
-        continue; // ikke marker som synced — prøves igjen neste runde
+        continue;
       }
       await markCategorySynced(cat.kind, cat.key);
     }
@@ -322,7 +450,6 @@ class SyncManager {
     }
   }
 
-  /** Pull kategorier fra skyen (sist-skrevet-vinner per (kind,key)). */
   private async pullCategories(userId: string): Promise<void> {
     const { data, error } = await supabase
       .from('categories')
@@ -338,37 +465,60 @@ class SyncManager {
         await saveCategoryRowFromCloud(cloudCat);
         continue;
       }
-      if (local.dirty && new Date(local.updatedAt) > new Date(raw.updated_at)) {
-        continue; // lokal endring vinner, pushes neste runde
-      }
+      if (local.dirty && new Date(local.updatedAt) > new Date(raw.updated_at)) continue;
       if (new Date(raw.updated_at) >= new Date(local.updatedAt) && !sameCategoryContent(local, cloudCat)) {
         await saveCategoryRowFromCloud(cloudCat);
       }
     }
   }
 
-  /** Full nedlasting fra skyen (første innlogging på ny enhet). Overskriver ikke dirty lokale rader. */
   async fullDownload(): Promise<{ imported: number; skipped: number }> {
     const userId = await getUserId();
     if (!userId) throw new Error('Ikke logget inn');
-    const { data, error } = await supabase
-      .from('day_entries')
-      .select('*')
-      .eq('user_id', userId);
-    if (error) throw new Error(`Nedlasting feilet: ${error.message}`);
-
     let imported = 0;
     let skipped = 0;
-    for (const raw of (data ?? []) as DayEntryRow[]) {
+
+    const [{ data: sessData, error: sErr }, { data: injData, error: iErr }, { data: dailyData, error: dErr }] =
+      await Promise.all([
+        supabase.from('sessions').select('*').eq('user_id', userId),
+        supabase.from('injuries').select('*').eq('user_id', userId),
+        supabase.from('daily_entries').select('*').eq('user_id', userId)
+      ]);
+    if (sErr) throw new Error(`Nedlasting økter feilet: ${sErr.message}`);
+    if (iErr) throw new Error(`Nedlasting skader feilet: ${iErr.message}`);
+    if (dErr) throw new Error(`Nedlasting dagsregistreringer feilet: ${dErr.message}`);
+
+    for (const raw of (sessData ?? []) as SessionRow[]) {
       if (raw.deleted) continue;
-      const cloudEntry = rowToEntry({ ...raw, pains: raw.pains ?? [] });
-      const meta = await getSyncMeta(raw.date);
+      const meta = await getSyncMeta('session', raw.id);
       if (meta?.dirty) {
         skipped++;
         continue;
       }
-      await db.days.put(cloudEntry);
-      await markSynced(raw.date, false);
+      await db.sessions.put(rowToSession(raw));
+      await markSynced('session', raw.id, false);
+      imported++;
+    }
+    for (const raw of (injData ?? []) as InjuryRow[]) {
+      if (raw.deleted) continue;
+      const meta = await getSyncMeta('injury', raw.id);
+      if (meta?.dirty) {
+        skipped++;
+        continue;
+      }
+      await db.injuries.put(rowToInjury(raw));
+      await markSynced('injury', raw.id, false);
+      imported++;
+    }
+    for (const raw of (dailyData ?? []) as DailyEntryRow[]) {
+      if (raw.deleted) continue;
+      const meta = await getSyncMeta('daily', raw.date);
+      if (meta?.dirty) {
+        skipped++;
+        continue;
+      }
+      await db.dailyEntries.put(rowToDaily(raw));
+      await markSynced('daily', raw.date, false);
       imported++;
     }
     await this.pullCategories(userId);
@@ -376,59 +526,44 @@ class SyncManager {
     return { imported, skipped };
   }
 
-  /** Slett ALLE data i skyen for innlogget bruker (GDPR). */
+  /** Sletter KUN v2-tabeller (+ historikk og kategorier). day_entries-arkivet røres ALDRI. */
   async deleteAllCloudData(): Promise<void> {
-    const { error } = await supabase.rpc('delete_all_my_data');
+    const { error } = await supabase.rpc('delete_all_my_v2_data');
     if (error) throw new Error(`Sletting i sky feilet: ${error.message}`);
   }
 
-  /** Eksporter alle rader fra skyen (for backup/deling). */
-  async exportCloudData(): Promise<{ entries: DayEntry[]; categories: Category[] }> {
+  async exportCloudData(): Promise<V2Data & { categories: Category[] }> {
     const userId = await getUserId();
     if (!userId) throw new Error('Ikke logget inn');
-    const { data, error } = await supabase
-      .from('day_entries')
-      .select('*')
-      .eq('user_id', userId)
-      .eq('deleted', false)
-      .order('date', { ascending: true });
-    if (error) throw new Error(`Eksport feilet: ${error.message}`);
-    const { data: catData, error: catError } = await supabase
-      .from('categories')
-      .select('*')
-      .eq('user_id', userId);
-    if (catError) throw new Error(`Eksport kategorier feilet: ${catError.message}`);
+    const [sessRes, injRes, dailyRes, catRes] = await Promise.all([
+      supabase.from('sessions').select('*').eq('user_id', userId).eq('deleted', false).order('date', { ascending: true }),
+      supabase.from('injuries').select('*').eq('user_id', userId).eq('deleted', false).order('date', { ascending: true }),
+      supabase.from('daily_entries').select('*').eq('user_id', userId).eq('deleted', false).order('date', { ascending: true }),
+      supabase.from('categories').select('*').eq('user_id', userId)
+    ]);
+    if (sessRes.error) throw new Error(`Eksport økter feilet: ${sessRes.error.message}`);
+    if (injRes.error) throw new Error(`Eksport skader feilet: ${injRes.error.message}`);
+    if (dailyRes.error) throw new Error(`Eksport dagsregistreringer feilet: ${dailyRes.error.message}`);
+    if (catRes.error) throw new Error(`Eksport kategorier feilet: ${catRes.error.message}`);
+
     return {
-      entries: ((data ?? []) as DayEntryRow[]).map((r) => rowToEntry({ ...r, pains: r.pains ?? [] })),
-      categories: ((catData ?? []) as CategoryRow[]).map(rowToCategory)
+      sessions: ((sessRes.data ?? []) as SessionRow[]).map(rowToSession),
+      injuries: ((injRes.data ?? []) as InjuryRow[]).map(rowToInjury),
+      dailyEntries: ((dailyRes.data ?? []) as DailyEntryRow[]).map(rowToDaily),
+      categories: ((catRes.data ?? []) as CategoryRow[]).map(rowToCategory)
     };
   }
 
-  /** Realtime: når en annen enhet endrer data, hent ned umiddelbart. */
   private subscribeRealtime(): void {
     this.realtimeChannel = supabase
-      .channel('belast-sync')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'belast', table: 'day_entries' },
-        () => {
-          void this.sync();
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'belast', table: 'categories' },
-        () => {
-          void this.sync();
-        }
-      )
+      .channel('belast-v2-sync')
+      .on('postgres_changes', { event: '*', schema: 'belast', table: 'sessions' }, () => void this.sync())
+      .on('postgres_changes', { event: '*', schema: 'belast', table: 'injuries' }, () => void this.sync())
+      .on('postgres_changes', { event: '*', schema: 'belast', table: 'daily_entries' }, () => void this.sync())
+      .on('postgres_changes', { event: '*', schema: 'belast', table: 'categories' }, () => void this.sync())
       .subscribe();
   }
 }
 
 export const syncManager = new SyncManager();
-
-/** Hent alle lokale data (for eksport/backup) — uendret fra før. */
-export async function getAllLocalEntries(): Promise<DayEntry[]> {
-  return getAllEntries();
-}
+export type { SessionEntry, InjuryEntry, DailyEntry };

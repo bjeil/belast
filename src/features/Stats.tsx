@@ -12,62 +12,81 @@ import {
   XAxis,
   YAxis
 } from 'recharts';
-import type { Category, DayEntry } from '../lib/types';
+import type { Category, V2Data } from '../lib/types';
 import { categoryLabel, getAllCategories } from '../lib/categories';
-import { getAllEntries } from '../lib/db';
+import { getAllV2Data } from '../lib/db';
 import {
   ACWR_AU_ZONE_LABELS,
   activityRpeSummaries,
+  avgScore,
   computeReadiness,
-  computeWindowStats,
   dailyStats30Series,
   hoursTrainedLast7Days,
   logTableRows,
+  painByBodyPart,
   weeklyLoadACWRSeries,
   type LogTableRow
 } from '../lib/stats';
+import { getCompleteDates } from '../lib/completeness';
 import { READINESS_CONFIG } from '../lib/readinessConfig';
-import { currentStreak, formatDayLong, formatDayShort, longestStreak } from '../lib/dates';
+import {
+  currentStreak,
+  formatDayLong,
+  formatDayShort,
+  longestStreak,
+  todayISO
+} from '../lib/dates';
 import { chartTheme, chartTooltipStyle } from '../lib/theme';
 import { Card, CardTitle, EmptyState, SectionHeading, StatCard, scoreBoxClass } from '../components/ui';
 import { ReadinessStrip, RpeByTypeChart, WeeklyLoadACWRChart } from '../components/GoldilocksCharts';
 
 export default function Stats() {
-  const [entries, setEntries] = useState<DayEntry[]>([]);
+  const [data, setData] = useState<V2Data>({ sessions: [], injuries: [], dailyEntries: [] });
   const [categories, setCategories] = useState<Category[]>([]);
   const [showTable, setShowTable] = useState(false);
   const ct = useMemo(() => chartTheme(), []);
 
   useEffect(() => {
-    getAllEntries().then(setEntries);
-    getAllCategories().then(setCategories);
+    Promise.all([getAllV2Data(), getAllCategories()]).then(([d, c]) => {
+      setData(d);
+      setCategories(c);
+    });
   }, []);
 
-  const streak = useMemo(() => currentStreak(entries), [entries]);
-  const bestStreak = useMemo(() => longestStreak(entries), [entries]);
-  const hours7 = useMemo(() => hoursTrainedLast7Days(entries), [entries]);
+  const today = todayISO();
+  const completeDates = useMemo(() => getCompleteDates(data, today), [data, today]);
+  const completeEntries = useMemo(
+    () => completeDates.map((date) => ({ date })),
+    [completeDates]
+  );
+  const streak = useMemo(() => currentStreak(completeEntries), [completeEntries]);
+  const bestStreak = useMemo(() => longestStreak(completeEntries), [completeEntries]);
+  const hours7 = useMemo(() => hoursTrainedLast7Days(data), [data]);
+
   const daily30 = useMemo(
     () =>
-      dailyStats30Series(entries, 30).map((d) => ({
+      dailyStats30Series(data, 30).map((d) => ({
         ...d,
         label: formatDayShort(d.date)
       })),
-    [entries]
+    [data]
   );
   const maxDuration30 = useMemo(
     () => Math.max(30, ...daily30.map((d) => d.durationMin)),
     [daily30]
   );
+  const avgSleep30 = useMemo(() => avgScore(daily30.map((d) => d.sleepScore)), [daily30]);
+  const avgSleepHours30 = useMemo(() => avgScore(daily30.map((d) => d.sleepHours)), [daily30]);
+  const avgNutrition30 = useMemo(() => avgScore(daily30.map((d) => d.nutritionScore)), [daily30]);
 
-  const readiness = useMemo(() => computeReadiness(entries), [entries]);
-  const weekly12 = useMemo(() => weeklyLoadACWRSeries(entries, 12), [entries]);
+  const readiness = useMemo(() => computeReadiness(data), [data]);
+  const weekly12 = useMemo(() => weeklyLoadACWRSeries(data.sessions, 12), [data.sessions]);
   const recentWeeks = useMemo(() => [...weekly12].slice(-6).reverse(), [weekly12]);
-  const activitySummaries = useMemo(() => activityRpeSummaries(entries, 90), [entries]);
-  const stats30 = useMemo(() => computeWindowStats(entries, 30), [entries]);
+  const activitySummaries = useMemo(() => activityRpeSummaries(data.sessions, 90), [data.sessions]);
 
   const painByPart30 = useMemo(
     () =>
-      Object.entries(stats30.painByBodyPart)
+      Object.entries(painByBodyPart(data.injuries, 30))
         .map(([part, v]) => ({
           part: categoryLabel(categories, 'body_part', part).label,
           count: v.count,
@@ -76,16 +95,18 @@ export default function Stats() {
         }))
         .filter((d) => d.count > 0)
         .sort((a, b) => b.count - a.count),
-    [stats30, categories]
+    [data.injuries, categories]
   );
 
-  const tableRows = useMemo(() => logTableRows(entries, 90), [entries]);
+  const tableRows = useMemo(() => logTableRows(data, 90), [data]);
+  const hasAnyData =
+    data.sessions.length > 0 || data.injuries.length > 0 || data.dailyEntries.length > 0;
 
   if (showTable) {
     return <LogTable rows={tableRows} onBack={() => setShowTable(false)} />;
   }
 
-  if (entries.length === 0) {
+  if (!hasAnyData) {
     return (
       <div className="space-y-4">
         <button onClick={() => setShowTable(true)} className="btn-ghost w-full">
@@ -111,8 +132,8 @@ export default function Stats() {
       <div className="grid grid-cols-3 gap-2.5">
         <StatCard
           label="Dager loggført"
-          value={entries.length}
-          sub="totalt"
+          value={completeDates.length}
+          sub="fullført totalt"
           accent="gold"
         />
         <StatCard
@@ -133,7 +154,7 @@ export default function Stats() {
       <SectionHeading>Siste 30 dager</SectionHeading>
 
       <Card>
-        <CardTitle>Belastning (AU) og varighet – 30 dager</CardTitle>
+        <CardTitle>Belastning (sRPE AU) og varighet – 30 dager</CardTitle>
         <div className="h-48 w-full">
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={daily30} margin={{ top: 6, right: 4, left: -12, bottom: 0 }}>
@@ -152,11 +173,11 @@ export default function Stats() {
                 formatter={(
                   v: number,
                   name: string,
-                  item: { payload?: { rpe: number | null; durationMin: number } }
+                  item: { payload?: { sessionCount: number } }
                 ) => {
                   if (name === 'Varighet') return [`${v} min`, 'Varighet'];
-                  const rpeTxt = item.payload?.rpe != null ? ` (RPE ${item.payload.rpe})` : '';
-                  return [`${v} AU${rpeTxt}`, 'Belastning'];
+                  const cnt = item.payload?.sessionCount ?? 0;
+                  return [`${v} AU (${cnt} ${cnt === 1 ? 'økt' : 'økter'})`, 'Belastning'];
                 }}
               />
               <Bar
@@ -180,18 +201,26 @@ export default function Stats() {
           </ResponsiveContainer>
         </div>
         <p className="mt-1 text-[11px] text-app-text/55">
-          Venstre akse: dagsbelastning i AU (RPE × min, gull linje). Høyre akse: varighet i minutter (blå søyler).
+          Venstre akse: sum av øktenes sRPE i AU (gull linje). Høyre akse: total varighet i minutter (blå søyler).
         </p>
       </Card>
 
       <Card>
         <div className="mb-3 flex items-baseline justify-between gap-2">
           <CardTitle className="mb-0">Søvn – 30 dager</CardTitle>
-          {stats30.avgSleepScore != null && (
-            <span className="text-xs text-app-text/65">
-              Snitt 30 d: <strong className="text-app-text">{stats30.avgSleepScore.toFixed(1)}</strong>
-            </span>
-          )}
+          <span className="text-xs text-app-text/65">
+            {avgSleep30 != null && (
+              <>
+                Snitt: <strong className="text-app-text">{avgSleep30.toFixed(1)}</strong>
+              </>
+            )}
+            {avgSleepHours30 != null && (
+              <>
+                {avgSleep30 != null ? ' · ' : ''}
+                <strong className="text-app-sleep">{avgSleepHours30.toFixed(1)} t</strong>
+              </>
+            )}
+          </span>
         </div>
         {!hasSleep30 ? (
           <p className="text-sm text-app-text/60">Ingen søvnregistreringer siste 30 dager.</p>
@@ -206,7 +235,14 @@ export default function Stats() {
                 <ReferenceLine y={READINESS_CONFIG.sleep.amberMin} stroke="#f59e0b" strokeOpacity={0.35} strokeDasharray="3 3" />
                 <Tooltip
                   contentStyle={chartTooltipStyle()}
-                  formatter={(v: number) => [`${v} / 10`, 'Søvn']}
+                  formatter={(
+                    v: number,
+                    _name: string,
+                    item: { payload?: { sleepHours: number | null } }
+                  ) => {
+                    const hrs = item.payload?.sleepHours != null ? ` (${item.payload.sleepHours} t)` : '';
+                    return [`${v} / 10${hrs}`, 'Søvn'];
+                  }}
                 />
                 <Line
                   type="monotone"
@@ -226,9 +262,9 @@ export default function Stats() {
       <Card>
         <div className="mb-3 flex items-baseline justify-between gap-2">
           <CardTitle className="mb-0">Næring – 30 dager</CardTitle>
-          {stats30.avgNutritionScore != null && (
+          {avgNutrition30 != null && (
             <span className="text-xs text-app-text/65">
-              Snitt 30 d: <strong className="text-app-text">{stats30.avgNutritionScore.toFixed(1)}</strong>
+              Snitt 30 d: <strong className="text-app-text">{avgNutrition30.toFixed(1)}</strong>
             </span>
           )}
         </div>
@@ -274,6 +310,7 @@ export default function Stats() {
             <thead>
               <tr className="border-b border-app-border/15 text-left text-[10px] font-semibold uppercase tracking-wider text-app-text/50">
                 <th className="py-1.5 pr-2">Uke fra</th>
+                <th className="py-1.5 pr-2 text-right">Økter</th>
                 <th className="py-1.5 pr-2 text-right">Timer</th>
                 <th className="py-1.5 pr-2 text-right">AU</th>
                 <th className="py-1.5 pr-2 text-right">4u snitt</th>
@@ -284,6 +321,7 @@ export default function Stats() {
               {recentWeeks.map((w) => (
                 <tr key={w.weekStart} className="border-b border-app-border/10">
                   <td className="py-1.5 pr-2">{formatDayShort(w.weekStart)}</td>
+                  <td className="py-1.5 pr-2 text-right tabular-nums">{w.sessions}</td>
                   <td className="py-1.5 pr-2 text-right tabular-nums">
                     {(w.totalDurationMin / 60).toFixed(1)}
                   </td>
@@ -318,24 +356,24 @@ export default function Stats() {
       </Card>
 
       <RpeByTypeChart
-        entries={entries}
+        sessions={data.sessions}
         categories={categories}
         days={90}
-        title="RPE-trend per aktivitetstype (90 dager)"
+        title="RPE-trend per økttype (90 dager)"
       />
 
       {activitySummaries.length > 0 && (
         <Card>
-          <CardTitle>Belastning per aktivitetstype (90 dager)</CardTitle>
+          <CardTitle>Belastning per økttype (90 dager)</CardTitle>
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-app-border/15 text-left text-[10px] font-semibold uppercase tracking-wider text-app-text/50">
-                  <th className="py-1.5 pr-2">Aktivitet</th>
-                  <th className="py-1.5 pr-2 text-right">Dager</th>
+                  <th className="py-1.5 pr-2">Økttype</th>
+                  <th className="py-1.5 pr-2 text-right">Økter</th>
                   <th className="py-1.5 pr-2 text-right">Snitt RPE</th>
-                  <th className="py-1.5 pr-2 text-right">Maks</th>
-                  <th className="py-1.5 text-right">Snitt min</th>
+                  <th className="py-1.5 pr-2 text-right">Snitt min</th>
+                  <th className="py-1.5 text-right">Sum AU</th>
                 </tr>
               </thead>
               <tbody>
@@ -348,10 +386,10 @@ export default function Stats() {
                     <td className="py-1.5 pr-2 text-right tabular-nums text-app-gold">
                       {a.avgRpe > 0 ? a.avgRpe.toFixed(1) : '–'}
                     </td>
-                    <td className="py-1.5 pr-2 text-right tabular-nums">{a.maxRpe || '–'}</td>
-                    <td className="py-1.5 text-right tabular-nums">
+                    <td className="py-1.5 pr-2 text-right tabular-nums">
                       {a.avgDurationMin > 0 ? Math.round(a.avgDurationMin) : '–'}
                     </td>
+                    <td className="py-1.5 text-right tabular-nums">{a.totalLoadAU}</td>
                   </tr>
                 ))}
               </tbody>
@@ -403,8 +441,9 @@ function LogTable({ rows, onBack }: { rows: LogTableRow[]; onBack: () => void })
                 <th className="py-2 pr-2">Dato</th>
                 <th className="py-2 pr-2">Dag</th>
                 <th className="py-2 pr-2 text-right">Tid (t)</th>
-                <th className="py-2 pr-2 text-right">Bel.</th>
+                <th className="py-2 pr-2 text-right">AU</th>
                 <th className="py-2 pr-2 text-right">Søvn</th>
+                <th className="py-2 pr-2 text-right">Timer</th>
                 <th className="py-2 pr-2 text-right">Næring</th>
                 <th className="py-2 text-right">Smerte</th>
               </tr>
@@ -420,16 +459,17 @@ function LogTable({ rows, onBack }: { rows: LogTableRow[]; onBack: () => void })
                   </td>
                   <td className="py-2 pr-2">{r.weekday}</td>
                   <td className="py-2 pr-2 text-right tabular-nums">
-                    {r.durationHours === null ? '–' : r.durationHours.toFixed(1)}
+                    {r.restDay ? 'Hvile' : r.durationHours === null ? '–' : r.durationHours.toFixed(1)}
                   </td>
                   <td className="py-2 pr-2 text-right tabular-nums">
-                    {r.load === null ? (
+                    {r.loadAU === null ? (
                       '–'
                     ) : (
                       <span
-                        className={`inline-block min-w-6 rounded-md px-1.5 py-0.5 text-center text-xs font-semibold ${scoreBoxClass('load', r.load)}`}
+                        title={r.avgRpe != null ? `Snitt RPE ${r.avgRpe} (${r.sessionCount} økt)` : undefined}
+                        className="font-medium text-app-gold"
                       >
-                        {r.load}
+                        {r.loadAU}
                       </span>
                     )}
                   </td>
@@ -441,6 +481,9 @@ function LogTable({ rows, onBack }: { rows: LogTableRow[]; onBack: () => void })
                         {r.sleepScore}
                       </span>
                     )}
+                  </td>
+                  <td className="py-2 pr-2 text-right tabular-nums text-app-sleep">
+                    {r.sleepHours === null ? '–' : `${r.sleepHours}t`}
                   </td>
                   <td className="py-2 pr-2 text-right tabular-nums">
                     {r.nutritionScore === null ? (
@@ -466,7 +509,7 @@ function LogTable({ rows, onBack }: { rows: LogTableRow[]; onBack: () => void })
           </table>
         </div>
         <p className="mt-2 text-[11px] text-app-text/50">
-          «–» = ikke loggført eller ingen registrert verdi. Smerte = sum av smertenivåer den dagen.
+          «–» = ikke loggført eller ingen verdi. AU = sum av dagens økter (RPE × min). Smerte = sum av smertenivåer den dagen.
         </p>
       </Card>
     </div>
