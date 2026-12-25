@@ -5,40 +5,47 @@ Loggfør treningshverdagen – laget i Viking FK-tema
 
 ## Hva appen gjør
 
-**Loggføring (med etterregistrering)**
-- Hver dag kan du registrere type trening (kamp/trening akademi, styrketrening,
-  egentrening, annet – flere kan kombineres per dag) eller hviledag
+**Loggføring (v2 – separate seksjoner og etterregistrering)**
+- **Økter**: logg én eller flere individuelle økter per dag med type trening, **RPE 1–10**,
+  varighet (30/60/90 min hurtigtaster eller fri inntasting) og valgfritt notat. Eksisterende
+  økter kan redigeres og slettes.
+- **Hviledag**: gjensidig utelukkende med økter (kan ikke velges hvis dagen har økter;
+  legger du til en økt på en hviledag, fjernes hviledag automatisk)
+- **Skader og vondter**: egen seksjon for flere kroppsdeler per dag (smertenivå 1–10 + kommentar)
+- **Daglig logging** (nederst): **søvnkvalitet 1–10**, **søvnlengde 0–12 hele timer**,
+  **næringskvalitet 1–10** og daglig kommentar
+- **Månedskalender**:
+  - Grønn (svart tekst): fullført dag (søvnkvalitet + næring + minst én økt eller hviledag;
+    fra og med **26.12.26** kreves også **søvnlengde i timer**)
+  - Oker (mørk gul): ufullstendig logging
+  - Mørk oransje: tidligere dag uten data (fra og med **16.11.26**)
+  - Rød ramme: dag med registrert skade/smerte
 - **Kategoriene er brukerstyrte**: legg til, gi nytt navn eller fjern verdier for
-  «type trening» og «smertested» under Innstillinger → Kategorier. Fjernede kategorier
-  beholdes i historikken (vises som «utgått»)
-- Opplevd treningsbelastning 1–10 (slider)
-- Varighet i minutter – med **hurtigtaster for 30/60/90 min** eller fri inntasting
-- **Søvnkvalitet 1–10** og **næringskvalitet 1–10** (valgfrie slidere, kan fjernes)
-- Skader/vondter: kroppsdel + smertenivå 1–10 + kommentar
-- Månedskalender med fargekoding – trykk på **hvilken som helst tidligere dag** for å
-  etterregistrere eller rette
+  «type trening» og «smertested» under Innstillinger → Kategorier
 
 **Hjem (Goldilocks-oversikt)**
+- **Mangler / ufullstendig logging**: direkte lenker til Loggfør for dagens eller
+  nylige dager som mangler data
 - **Beredskap og restitusjon** øverst: kompakt rød/gul/grønn-stripe for søvn (7 d),
   næring (7 d), smerte (7 d) og ACWR, samlet til én konkret anbefaling (**Nivå 1**:
   tren som normalt / rom for å øke, eller **Nivå 2**: tilpass belastning / prioriter restitusjon)
 - **Ukentlig belastning og ACWR** (siste 8 uker): ukentlig intern belastning
-  (`AU = dags-RPE × minutter`) mot 4-ukers rullerende kronisk snitt, med skyggelagte
-  ACWR-soner (0,8–1,3 grønn, 1,3–1,5 gul advarsel, ≥ 1,5 rød)
-- **RPE-trend per aktivitetstype**: filtrerbar trend over dags-RPE per økt-/aktivitetstype
-  for å fange opp skjult tretthet eller positiv adaptasjon
+  (`sum av øktenes sRPE = RPE × minutter`, i AU) mot 4-ukers rullerende kronisk snitt,
+  med skyggelagte ACWR-soner (0,8–1,3 grønn, 1,3–1,5 gul advarsel, ≥ 1,5 rød)
+- **RPE-trend per økttype**: filtrerbar trend over individuelle økter for å fange opp
+  skjult tretthet eller positiv adaptasjon
 
 **Statistikk**
 - **Loggtabell**: knapp øverst viser en tabell over alle datoer de siste **90 dagene** –
-  dato, ukedag (man–søn), treningstid (timer), belastning, søvn, næring og smerte
-- **Nøkkelkort**: antall dager loggført (totalt), loggestreak (ekskl. i dag med mindre
-  i dag allerede er loggført) og timer trent siste 7 dager (ekskl. i dag med mindre i dag er loggført)
+  dato, ukedag (man–søn), treningstid (timer), sRPE (AU), søvn (score + timer), næring og smerte
+- **Nøkkelkort**: fullførte dager (totalt), loggestreak (ekskl. i dag med mindre i dag er
+  fullført) og timer trent siste 7 dager (ekskl. i dag med mindre i dag er loggført)
 - **Separate 30-dagers diagrammer**:
-  - Belastning (AU = RPE × min) som linje med varighet (min) som søyler
-  - Søvnkvalitet per dag (1–10)
+  - Belastning (sum av øktenes sRPE i AU) som linje med varighet (min) som søyler
+  - Søvnkvalitet per dag (1–10, søvntimer i tooltip)
   - Næringskvalitet per dag (1–10)
 - **Detaljerte nedbrytninger**: 12-ukers belastning/ACWR med ukeoversikt, 90-dagers
-  RPE-trend og tabell per aktivitetstype, beredskapsstatus og smerte per kroppsdel
+  RPE-trend og tabell per økttype, beredskapsstatus og smerte per kroppsdel
 
 **Utseende**
 - Mørkt tema (Viking FK) eller **lyst tema** – byttes under Innstillinger → Utseende

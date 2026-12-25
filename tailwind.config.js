@@ -44,6 +44,11 @@ export default {
           orange: withAlpha('--score-orange'),
           red: withAlpha('--score-red'),
           green: withAlpha('--score-green')
+        },
+        cal: {
+          complete: withAlpha('--cal-complete'),
+          incomplete: withAlpha('--cal-incomplete'),
+          missing: withAlpha('--cal-missing')
         }
       },
       fontFamily: {

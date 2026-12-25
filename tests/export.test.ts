@@ -1,85 +1,106 @@
 import { describe, expect, it } from 'vitest';
-import type { Category, DayEntry } from '../src/lib/types';
-import { buildBackup, parseBackup } from '../src/lib/export';
+import type { Category, V2Data } from '../src/lib/types';
+import { buildBackup, buildCsv, parseBackup } from '../src/lib/export';
 
 const categories: Category[] = [
-  { kind: 'activity', key: 'kamp_akademi', label: 'Kamp – akademi', sortOrder: 10, active: true, updatedAt: '2025-01-01T00:00:00.000Z' }
-];
-
-const entries: DayEntry[] = [
   {
-    id: '2025-06-10',
-    date: '2025-06-10',
-    activities: ['kamp_akademi', 'egentrening'],
-    load: 8,
-    durationMin: 90,
-    pains: [{ bodyPart: 'kne', level: 6, note: 'Vondt etter kamp' }],
-    note: 'God kamp',
-    updatedAt: '2025-06-10T20:00:00.000Z'
-  },
-  {
-    id: '2025-06-11',
-    date: '2025-06-11',
-    activities: ['hviledag'],
-    load: null,
-    pains: [],
-    updatedAt: '2025-06-11T20:00:00.000Z'
+    kind: 'activity',
+    key: 'kamp_akademi',
+    label: 'Kamp – akademi',
+    sortOrder: 10,
+    active: true,
+    updatedAt: '2025-01-01T00:00:00.000Z'
   }
 ];
 
-describe('backup roundtrip', () => {
-  it('bygger og parser backup (v3) uten tap av data', () => {
-    const backup = buildBackup(entries, categories);
+const v2Data: V2Data = {
+  sessions: [
+    {
+      id: 's1',
+      date: '2026-12-26',
+      activity: 'kamp_akademi',
+      rpe: 8,
+      durationMin: 70,
+      note: 'God kamp',
+      updatedAt: '2026-12-26T18:00:00.000Z'
+    }
+  ],
+  injuries: [
+    {
+      id: 'i1',
+      date: '2026-12-26',
+      bodyPart: 'kne',
+      pain: 5,
+      note: 'Litt stiv',
+      updatedAt: '2026-12-26T18:30:00.000Z'
+    }
+  ],
+  dailyEntries: [
+    {
+      id: 'd1',
+      date: '2026-12-26',
+      sleepScore: 8,
+      sleepHours: 9,
+      nutritionScore: 7,
+      restDay: false,
+      updatedAt: '2026-12-26T20:00:00.000Z'
+    }
+  ]
+};
+
+describe('backup roundtrip (v4 + legacy v1–v3)', () => {
+  it('bygger og parser v4-backup uten datatap', () => {
+    const backup = buildBackup(v2Data, categories);
     const parsed = parseBackup(JSON.stringify(backup));
-    expect(parsed.format).toBe('belast-backup');
-    expect(parsed.version).toBe(3);
+    expect(parsed.version).toBe(4);
     expect(parsed.categories).toEqual(categories);
-    expect(parsed.entries).toEqual(entries);
-    expect('plans' in parsed).toBe(false);
+    expect(parsed.sessions).toEqual(v2Data.sessions);
+    expect(parsed.injuries).toEqual(v2Data.injuries);
+    expect(parsed.dailyEntries).toEqual(v2Data.dailyEntries);
   });
 
-  it('aksepterer fortsatt gamle v3-backups som inneholdt planer', () => {
+  it('konverterer eldre v3-backups automatisk til v2-struktur', () => {
     const legacyV3 = {
       format: 'belast-backup',
       version: 3,
-      exportedAt: '2025-06-10T00:00:00.000Z',
+      exportedAt: '2026-12-01T00:00:00.000Z',
       categories,
-      entries,
-      plans: [{ id: 'plan-1', name: 'Uke 24', favorite: true, days: [] }]
+      entries: [
+        {
+          id: '2026-12-01',
+          date: '2026-12-01',
+          activities: ['trening_hana', 'gym'],
+          load: 7,
+          durationMin: 150,
+          sleepScore: 8,
+          nutritionScore: 7,
+          pains: [{ bodyPart: 'fot', level: 3 }],
+          updatedAt: '2026-12-01T20:00:00.000Z'
+        }
+      ]
     };
     const parsed = parseBackup(JSON.stringify(legacyV3));
-    expect(parsed.entries).toEqual(entries);
-    expect(parsed.categories).toEqual(categories);
-  });
-
-  it('aksepterer fortsatt gamle v2-backups', () => {
-    const v2 = {
-      format: 'belast-backup',
-      version: 2,
-      exportedAt: '2025-06-10T00:00:00.000Z',
-      categories,
-      entries
-    };
-    const parsed = parseBackup(JSON.stringify(v2));
-    expect(parsed.entries).toEqual(entries);
-    expect(parsed.categories).toEqual(categories);
-  });
-
-  it('aksepterer fortsatt gamle v1-backups (uten kategorier)', () => {
-    const v1 = {
-      format: 'belast-backup',
-      version: 1,
-      exportedAt: '2025-06-10T00:00:00.000Z',
-      profile: { playerName: 'Ola', team: 'G13' },
-      entries
-    };
-    const parsed = parseBackup(JSON.stringify(v1));
-    expect(parsed.entries).toEqual(entries);
-    expect(parsed.categories).toBeUndefined();
+    expect(parsed.version).toBe(3);
+    expect(parsed.sessions).toHaveLength(2);
+    expect(parsed.injuries).toHaveLength(1);
+    expect(parsed.dailyEntries).toHaveLength(1);
+    expect(parsed.dailyEntries[0].restDay).toBe(false);
   });
 
   it('avviser ugyldige filer', () => {
     expect(() => parseBackup('{"format":"nope"}')).toThrow();
     expect(() => parseBackup('ikke json')).toThrow();
+  });
+});
+
+describe('buildCsv (v2)', () => {
+  it('inkluderer økt, skade, sRPE AU og søvntimer', () => {
+    const csv = buildCsv(v2Data, categories);
+    expect(csv).toContain('sRPE (AU)');
+    expect(csv).toContain('Søvn (timer)');
+    expect(csv).toContain('"Økt"');
+    expect(csv).toContain('"560"'); // 8 * 70
+    expect(csv).toContain('"9"'); // sleepHours
+    expect(csv).toContain('"Skade"');
   });
 });

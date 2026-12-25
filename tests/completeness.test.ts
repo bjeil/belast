@@ -1,0 +1,104 @@
+import { describe, expect, it } from 'vitest';
+import {
+  getCompleteDates,
+  getDayStatus,
+  getIncompleteActionDays,
+  isEffectiveRestDay
+} from '../src/lib/completeness';
+import type { DailyEntry, InjuryEntry, SessionEntry, V2Data } from '../src/lib/types';
+
+const makeSession = (date: string, id = 's1'): SessionEntry => ({
+  id,
+  date,
+  activity: 'trening_akademi',
+  rpe: 6,
+  durationMin: 90,
+  updatedAt: `${date}T18:00:00.000Z`
+});
+
+const makeInjury = (date: string, id = 'i1'): InjuryEntry => ({
+  id,
+  date,
+  bodyPart: 'kne',
+  pain: 4,
+  updatedAt: `${date}T18:00:00.000Z`
+});
+
+const makeDaily = (date: string, overrides: Partial<DailyEntry> = {}): DailyEntry => ({
+  id: `d-${date}`,
+  date,
+  restDay: false,
+  updatedAt: `${date}T20:00:00.000Z`,
+  ...overrides
+});
+
+describe('isEffectiveRestDay', () => {
+  it('er true bare når restDay=true og det ikke finnes noen økter', () => {
+    expect(isEffectiveRestDay([], makeDaily('2026-12-20', { restDay: true }))).toBe(true);
+    expect(isEffectiveRestDay([makeSession('2026-12-20')], makeDaily('2026-12-20', { restDay: true }))).toBe(false);
+    expect(isEffectiveRestDay([], makeDaily('2026-12-20', { restDay: false }))).toBe(false);
+  });
+});
+
+describe('getDayStatus', () => {
+  it('markerer fremtidige dager som future', () => {
+    expect(getDayStatus('2026-12-30', [], [], undefined, '2026-12-25')).toBe('future');
+  });
+
+  it('krever IKKE sleepHours før 2026-12-26', () => {
+    const daily = makeDaily('2026-12-25', { sleepScore: 8, nutritionScore: 7 });
+    expect(getDayStatus('2026-12-25', [makeSession('2026-12-25')], [], daily, '2026-12-25')).toBe('complete');
+    expect(getDayStatus('2026-12-25', [], [], { ...daily, restDay: true }, '2026-12-25')).toBe('complete');
+  });
+
+  it('krever sleepHours fra og med 2026-12-26', () => {
+    const withoutHours = makeDaily('2026-12-26', { sleepScore: 8, nutritionScore: 7 });
+    expect(getDayStatus('2026-12-26', [makeSession('2026-12-26')], [], withoutHours, '2026-12-26')).toBe('incomplete');
+
+    const withHours = makeDaily('2026-12-26', { sleepScore: 8, sleepHours: 8, nutritionScore: 7 });
+    expect(getDayStatus('2026-12-26', [makeSession('2026-12-26')], [], withHours, '2026-12-26')).toBe('complete');
+    expect(getDayStatus('2026-12-26', [], [], { ...withHours, restDay: true }, '2026-12-26')).toBe('complete');
+  });
+
+  it('behandler sleepHours=0 som utfylt verdi (ikke manglende)', () => {
+    const daily = makeDaily('2026-12-26', { sleepScore: 1, sleepHours: 0, nutritionScore: 5, restDay: true });
+    expect(getDayStatus('2026-12-26', [], [], daily, '2026-12-26')).toBe('complete');
+  });
+
+  it('markerer tomme tidligere dager fra 2026-11-16 som missing, og før det som empty', () => {
+    expect(getDayStatus('2026-11-15', [], [], undefined, '2026-12-25')).toBe('empty');
+    expect(getDayStatus('2026-11-16', [], [], undefined, '2026-12-25')).toBe('missing');
+    expect(getDayStatus('2026-12-24', [], [], undefined, '2026-12-25')).toBe('missing');
+    expect(getDayStatus('2026-12-25', [], [], undefined, '2026-12-25')).toBe('empty');
+  });
+
+  it('markerer dag med kun skade eller delvis data som incomplete', () => {
+    expect(getDayStatus('2026-12-20', [], [makeInjury('2026-12-20')], undefined, '2026-12-25')).toBe('incomplete');
+    expect(getDayStatus('2026-12-20', [makeSession('2026-12-20')], [], undefined, '2026-12-25')).toBe('incomplete');
+    expect(
+      getDayStatus('2026-12-20', [], [], makeDaily('2026-12-20', { sleepScore: 7, nutritionScore: 8 }), '2026-12-25')
+    ).toBe('incomplete');
+  });
+});
+
+describe('getIncompleteActionDays & getCompleteDates', () => {
+  it('returnerer ufullstendige/manglende dager siste N dager for Hjem-CTA', () => {
+    const data: V2Data = {
+      sessions: [makeSession('2026-12-24'), makeSession('2026-12-23')],
+      injuries: [],
+      dailyEntries: [
+        makeDaily('2026-12-24', { sleepScore: 8, nutritionScore: 8 }), // complete
+        makeDaily('2026-12-23', { sleepScore: 8 }) // incomplete (mangler næring)
+      ]
+    };
+    const now = new Date('2026-12-25T12:00:00');
+    const actions = getIncompleteActionDays(data, 4, now);
+    // 25.12 (empty), 23.12 (incomplete), 22.12 (missing) — 24.12 er complete og utelates
+    expect(actions).toEqual([
+      { date: '2026-12-25', status: 'empty' },
+      { date: '2026-12-23', status: 'incomplete' },
+      { date: '2026-12-22', status: 'missing' }
+    ]);
+    expect(getCompleteDates(data, '2026-12-25')).toEqual(['2026-12-24']);
+  });
+});

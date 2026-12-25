@@ -1,22 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  clearAllEntries,
-  getAllEntries,
-  getSettings,
-  saveSettings,
-  getConflicts,
+  clearAllV2Data,
   clearConflicts,
+  getAllV2Data,
+  getConflicts,
+  getSettings,
+  saveDailyEntry,
+  saveInjury,
+  saveSession,
+  saveSettings,
   type ConflictRow
 } from '../lib/db';
 import {
+  clearAllCategories,
   getAllCategories,
-  seedDefaultCategories,
   saveCategoryRow,
-  clearAllCategories
+  seedDefaultCategories
 } from '../lib/categories';
 import { exportBackup, exportCsv, parseBackup } from '../lib/export';
 import { syncManager, type SyncState } from '../lib/sync';
-import { saveEntry } from '../lib/db';
 import { Card, CardTitle } from '../components/ui';
 import CategoriesEditor from './CategoriesEditor';
 
@@ -27,7 +29,8 @@ interface SettingsProps {
 export default function Settings({ onThemeChanged }: SettingsProps) {
   const [msg, setMsg] = useState('');
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-  const [entryCount, setEntryCount] = useState(0);
+  const [sessionCount, setSessionCount] = useState(0);
+  const [dailyCount, setDailyCount] = useState(0);
   const [confirmWipe, setConfirmWipe] = useState(false);
   const [confirmCloudWipe, setConfirmCloudWipe] = useState(false);
   const [conflicts, setConflicts] = useState<ConflictRow[]>([]);
@@ -36,13 +39,15 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const refresh = async () => {
-    setEntryCount((await getAllEntries()).length);
+    const data = await getAllV2Data();
+    setSessionCount(data.sessions.length);
+    setDailyCount(data.dailyEntries.length);
     setTheme((await getSettings()).theme);
     setConflicts(await getConflicts());
   };
 
   useEffect(() => {
-    refresh();
+    void refresh();
     const unsub = syncManager.subscribe(setSyncState);
     return unsub;
   }, []);
@@ -60,25 +65,23 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
   };
 
   const doExportBackup = async () => {
-    const entries = await getAllEntries();
-    const categories = await getAllCategories();
-    exportBackup(entries, categories);
+    const [data, categories] = await Promise.all([getAllV2Data(), getAllCategories()]);
+    exportBackup(data, categories);
     flash('Backup lastet ned ✔');
   };
 
   const doExportCsv = async () => {
-    const entries = await getAllEntries();
-    const categories = await getAllCategories();
-    exportCsv(entries, categories);
+    const [data, categories] = await Promise.all([getAllV2Data(), getAllCategories()]);
+    exportCsv(data, categories);
     flash('CSV lastet ned ✔');
   };
 
   const doExportCloud = async () => {
     setBusy(true);
     try {
-      const { entries, categories } = await syncManager.exportCloudData();
-      exportBackup(entries, categories);
-      flash(`Eksportert ${entries.length} dager fra skyen ✔`);
+      const { sessions, injuries, dailyEntries, categories } = await syncManager.exportCloudData();
+      exportBackup({ sessions, injuries, dailyEntries }, categories);
+      flash(`Eksportert ${sessions.length} økter og ${dailyEntries.length} dager fra skyen ✔`);
     } catch (e) {
       flash(e instanceof Error ? e.message : 'Eksport fra sky feilet');
     }
@@ -91,11 +94,16 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
     if (!file) return;
     try {
       const backup = parseBackup(await file.text());
-      for (const entry of backup.entries) {
-        await saveEntry(entry);
+      for (const s of backup.sessions) {
+        await saveSession(s);
+      }
+      for (const inj of backup.injuries) {
+        await saveInjury(inj);
+      }
+      for (const d of backup.dailyEntries) {
+        await saveDailyEntry(d);
       }
       if (backup.categories && backup.categories.length > 0) {
-        // Importer kategorier fra backup (versjon 2)
         await seedDefaultCategories();
         for (const c of backup.categories) {
           await saveCategoryRow({ ...c, dirty: true });
@@ -103,7 +111,9 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
       }
       await refresh();
       void syncManager.sync();
-      flash(`Importert ${backup.entries.length} dager ✔ (synkroniseres)`);
+      flash(
+        `Importert ${backup.sessions.length} økter og ${backup.dailyEntries.length} dager ✔ (synkroniseres)`
+      );
     } catch {
       flash('Kunne ikke lese backup-filen. Sjekk at det er riktig fil.');
     }
@@ -114,7 +124,7 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
     try {
       const r = await syncManager.fullDownload();
       await refresh();
-      flash(`Lastet ned ${r.imported} dager fra skyen (${r.skipped} lokale endringer beholdt)`);
+      flash(`Lastet ned ${r.imported} poster fra skyen (${r.skipped} lokale endringer beholdt)`);
     } catch (e) {
       flash(e instanceof Error ? e.message : 'Nedlasting feilet');
     }
@@ -128,7 +138,7 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
   };
 
   const wipeLocal = async () => {
-    await clearAllEntries();
+    await clearAllV2Data();
     await clearAllCategories();
     await seedDefaultCategories();
     await refresh();
@@ -140,12 +150,12 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
     setBusy(true);
     try {
       await syncManager.deleteAllCloudData();
-      await clearAllEntries();
+      await clearAllV2Data();
       await clearAllCategories();
       await seedDefaultCategories();
       await refresh();
       setConfirmCloudWipe(false);
-      flash('Alle data slettet — lokalt og i skyen');
+      flash('Alle v2-data slettet — lokalt og i skyen (day_entries-arkivet beholdes)');
     } catch (e) {
       flash(e instanceof Error ? e.message : 'Sletting i sky feilet');
     }
@@ -164,7 +174,8 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
         <CardTitle>Synkronisering (sky)</CardTitle>
         <div className="space-y-2 text-sm text-app-text/70">
           <p>
-            Status: <strong className="text-app-gold">
+            Status:{' '}
+            <strong className="text-app-gold">
               {syncState.status === 'idle' && syncState.pendingPush === 0 && 'Synkronisert ✔'}
               {syncState.status === 'syncing' && 'Synkroniserer …'}
               {syncState.status === 'error' && 'Feil — se under'}
@@ -193,22 +204,32 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
 
       {conflicts.length > 0 && (
         <Card>
-          <CardTitle className="text-amber-500 dark:text-amber-400">Synkroniseringskonflikter ({conflicts.length})</CardTitle>
+          <CardTitle className="text-amber-500 dark:text-amber-400">
+            Synkroniseringskonflikter ({conflicts.length})
+          </CardTitle>
           <p className="mb-2 text-xs text-app-text/60">
-            Samme dag ble endret på to enheter samtidig. Nyeste versjon vant;
+            Samme post ble endret på to enheter samtidig. Nyeste versjon vant;
             den andre er arkivert her.
           </p>
           <div className="max-h-48 space-y-2 overflow-y-auto">
             {conflicts.map((c) => (
               <div key={c.id} className="rounded-lg border border-amber-400/30 bg-app-surface-deep/60 p-2 text-xs">
-                <p className="font-semibold text-app-gold">{c.date}</p>
+                <p className="font-semibold text-app-gold">
+                  {c.date} · {c.entityType}
+                </p>
                 <p className="text-app-text/60">
-                  Vinner: {c.resolution === 'cloud' ? 'sky' : 'lokal'} · belastning {c.cloudEntry.load ?? '–'} (sky) / {c.localEntry.load ?? '–'} (lokal)
+                  Vinner: {c.resolution === 'cloud' ? 'sky' : 'lokal'} · {c.cloudSummary} (sky) / {c.localSummary} (lokal)
                 </p>
               </div>
             ))}
           </div>
-          <button onClick={async () => { await clearConflicts(); await refresh(); }} className="btn-ghost mt-2 w-full">
+          <button
+            onClick={async () => {
+              await clearConflicts();
+              await refresh();
+            }}
+            className="btn-ghost mt-2 w-full"
+          >
             Fjern konfliktlogg
           </button>
         </Card>
@@ -224,7 +245,7 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
       <Card>
         <CardTitle>Data og sikkerhetskopi</CardTitle>
         <p className="mb-3 text-sm text-app-text/65">
-          {entryCount} dager lokalt. Last ned backup jevnlig – spesielt før du bytter telefon.
+          {sessionCount} økter og {dailyCount} dagsregistreringer lokalt. Last ned backup jevnlig – spesielt før du bytter telefon.
         </p>
         <div className="space-y-2">
           <button onClick={doExportBackup} className="btn-primary w-full">
@@ -248,8 +269,7 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
           />
         </div>
         <p className="mt-3 text-xs text-app-text/50">
-          CSV-filen kan deles med trener, fysioterapeut eller åpnes i Excel/Numbers/Google Sheets.
-          JSON-backup brukes for å gjenopprette data på denne eller en annen enhet.
+          Støtter v4-backups og eldre v1–v3-backups (splittes automatisk etter migreringsreglene).
         </p>
       </Card>
 
@@ -273,8 +293,9 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
         ) : confirmCloudWipe ? (
           <div className="space-y-2">
             <p className="text-sm text-app-text/75">
-              Dette sletter <strong>alle data permanent</strong> — både lokalt på denne enheten
-              OG i skyen (alle enheter). Kan ikke angres. Ta backup først!
+              Dette sletter <strong>alle v2-data permanent</strong> — både lokalt og i skyen
+              (økter, skader, dagsregistreringer og kategorier). Kan ikke angres.
+              Gamle <code>day_entries</code>-data i arkivet beholdes.
             </p>
             <div className="flex gap-2">
               <button onClick={wipeCloud} className="btn-ghost flex-1 border-app-pain-soft/60 text-app-pain-soft" disabled={busy}>
@@ -297,15 +318,13 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
               onClick={() => setConfirmCloudWipe(true)}
               className="btn-ghost w-full border-app-pain-soft/60 text-app-pain-soft"
             >
-              ☁️🗑️ Slett ALLE data (lokalt + sky)
+              ☁️🗑️ Slett ALLE v2-data (lokalt + sky)
             </button>
           </div>
         )}
       </Card>
 
-      {msg && (
-        <p className="pb-2 text-center text-sm font-medium text-app-gold">{msg}</p>
-      )}
+      {msg && <p className="pb-2 text-center text-sm font-medium text-app-gold">{msg}</p>}
 
       <p className="pb-2 text-center text-[10px] text-app-text/30">
         Belast · versjon {__BUILD_TIME__.slice(0, 10)}

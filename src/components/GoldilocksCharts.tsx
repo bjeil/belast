@@ -12,7 +12,7 @@ import {
   XAxis,
   YAxis
 } from 'recharts';
-import type { Category, DayEntry } from '../lib/types';
+import type { Category, SessionEntry } from '../lib/types';
 import { categoryLabel } from '../lib/categories';
 import {
   ACWR_AU_ZONE_LABELS,
@@ -140,7 +140,7 @@ export function ReadinessStrip({ readiness }: { readiness: ReadinessSummary }) {
   );
 }
 
-/** B. Ukentlig belastning (AU) mot 4-ukers kronisk snitt med skyggelagte ACWR-bånd. */
+/** B. Ukentlig belastning (sRPE AU) mot 4-ukers kronisk snitt med skyggelagte ACWR-bånd. */
 export function WeeklyLoadACWRChart({
   data,
   title = 'Ukentlig belastning og ACWR'
@@ -174,7 +174,7 @@ export function WeeklyLoadACWRChart({
 
       {!hasAnyLoad ? (
         <p className="text-sm text-app-text/60">
-          Registrer både belastning (RPE) og varighet (min) for å se ukentlig AU-belastning og ACWR.
+          Registrer økter med både RPE og varighet (min) for å se ukentlig sRPE-belastning og ACWR.
         </p>
       ) : (
         <>
@@ -204,7 +204,6 @@ export function WeeklyLoadACWRChart({
                     return [v, name];
                   }}
                 />
-                {/* Skyggelagte ACWR-bånd rundt 4-ukers kronisk snitt */}
                 <Area
                   type="monotone"
                   dataKey="bandLow"
@@ -274,8 +273,8 @@ export function WeeklyLoadACWRChart({
             </span>
           </div>
           <p className="mt-1.5 text-[11px] leading-relaxed text-app-text/55">
-            AU = dags-RPE × minutter. ACWR er en sammenligning mot eget snitt, ikke en skadeprediktor –
-            over 1,3 bør man holde igjen på ekstra egenvolum og prioritere restitusjon.
+            AU = sum av øktenes sRPE (RPE × min). ACWR er en sammenligning mot eget snitt, ikke en
+            skadeprediktor – over 1,3 bør man holde igjen på ekstra egenvolum og prioritere restitusjon.
           </p>
         </>
       )}
@@ -283,14 +282,14 @@ export function WeeklyLoadACWRChart({
   );
 }
 
-/** C. RPE-trend etter økt-/aktivitetstype («skjult tretthet»-sjekk). */
+/** C. Økt-RPE-trend etter økttype («skjult tretthet»-sjekk). */
 export function RpeByTypeChart({
-  entries,
+  sessions,
   categories,
   days = 60,
-  title = 'RPE-trend per aktivitetstype'
+  title = 'RPE-trend per økttype'
 }: {
-  entries: DayEntry[];
+  sessions: SessionEntry[];
   categories: Category[];
   days?: number;
   title?: string;
@@ -300,11 +299,9 @@ export function RpeByTypeChart({
 
   const availableTypes = useMemo(() => {
     const counts = new Map<string, number>();
-    const allPoints = rpeByActivitySeries(entries, 'all', days);
+    const allPoints = rpeByActivitySeries(sessions, 'all', days);
     for (const p of allPoints) {
-      for (const act of p.activities) {
-        counts.set(act, (counts.get(act) ?? 0) + 1);
-      }
+      counts.set(p.activity, (counts.get(p.activity) ?? 0) + 1);
     }
     return Array.from(counts.entries())
       .sort((a, b) => b[1] - a[1])
@@ -313,15 +310,15 @@ export function RpeByTypeChart({
         label: categoryLabel(categories, 'activity', key).label,
         count
       }));
-  }, [entries, categories, days]);
+  }, [sessions, categories, days]);
 
   const series = useMemo(
     () =>
-      rpeByActivitySeries(entries, selectedType, days).map((p) => ({
+      rpeByActivitySeries(sessions, selectedType, days).map((p) => ({
         ...p,
         label: formatDayShort(p.date)
       })),
-    [entries, selectedType, days]
+    [sessions, selectedType, days]
   );
 
   const avgRpe = useMemo(() => {
@@ -372,7 +369,7 @@ export function RpeByTypeChart({
 
       {series.length === 0 ? (
         <p className="text-sm text-app-text/60">
-          Ingen registrerte økter med RPE siste {days} dager.
+          Ingen registrerte økter siste {days} dager.
         </p>
       ) : (
         <div className="h-44 w-full">
@@ -391,12 +388,16 @@ export function RpeByTypeChart({
               )}
               <Tooltip
                 contentStyle={chartTooltipStyle()}
-                formatter={(v: number, _name: string, item: { payload?: { durationMin: number; loadAU: number } }) => {
-                  const extra =
-                    item.payload && item.payload.durationMin > 0
-                      ? ` · ${item.payload.durationMin} min (${item.payload.loadAU} AU)`
-                      : '';
-                  return [`RPE ${v}/10${extra}`, 'Belastning'];
+                formatter={(
+                  v: number,
+                  _name: string,
+                  item: { payload?: { activity: string; durationMin: number; loadAU: number; note?: string } }
+                ) => {
+                  const p = item.payload;
+                  const actLabel = p ? categoryLabel(categories, 'activity', p.activity).label : '';
+                  const durTxt = p && p.durationMin > 0 ? ` · ${p.durationMin} min (${p.loadAU} AU)` : '';
+                  const noteTxt = p?.note ? ` – ${p.note}` : '';
+                  return [`RPE ${v}/10${durTxt}${noteTxt}`, actLabel || 'Økt'];
                 }}
               />
               <Line

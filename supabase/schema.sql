@@ -400,6 +400,114 @@ as $$
 $$;
 
 -- ============================================================================
+-- 7. Belast v2.0 tabeller (se også supabase/migrations/005_v2_tables.sql)
+--    Eksisterende day_entries / day_entries_history bevares urørt som arkiv.
+-- ============================================================================
+
+create table if not exists belast.sessions (
+  id            uuid primary key,
+  user_id       uuid not null references auth.users(id) on delete cascade,
+  date          date not null,
+  activity      text not null,
+  rpe           int  not null check (rpe between 1 and 10),
+  duration_min  int  check (duration_min is null or duration_min >= 0),
+  note          text,
+  updated_at    timestamptz not null default now(),
+  deleted       boolean not null default false,
+  valid_from    timestamptz not null
+);
+
+create index if not exists sessions_user_date_idx
+  on belast.sessions (user_id, date);
+
+create table if not exists belast.injuries (
+  id            uuid primary key,
+  user_id       uuid not null references auth.users(id) on delete cascade,
+  date          date not null,
+  body_part     text not null,
+  pain          int  not null check (pain between 1 and 10),
+  note          text,
+  updated_at    timestamptz not null default now(),
+  deleted       boolean not null default false,
+  valid_from    timestamptz not null
+);
+
+create index if not exists injuries_user_date_idx
+  on belast.injuries (user_id, date);
+
+create table if not exists belast.daily_entries (
+  id              uuid primary key default gen_random_uuid(),
+  user_id         uuid not null references auth.users(id) on delete cascade,
+  date            date not null,
+  sleep_score     int check (sleep_score is null or sleep_score between 1 and 10),
+  sleep_hours     int check (sleep_hours is null or sleep_hours between 0 and 12),
+  nutrition_score int check (nutrition_score is null or nutrition_score between 1 and 10),
+  rest_day        boolean not null default false,
+  note            text,
+  updated_at      timestamptz not null default now(),
+  deleted         boolean not null default false,
+  valid_from      timestamptz not null,
+  unique (user_id, date)
+);
+
+create index if not exists daily_entries_user_date_idx
+  on belast.daily_entries (user_id, date);
+
+create table if not exists belast.sessions_history (
+  hist_id       bigint generated always as identity primary key,
+  id            uuid not null,
+  user_id       uuid not null,
+  date          date not null,
+  activity      text not null,
+  rpe           int  not null,
+  duration_min  int,
+  note          text,
+  updated_at    timestamptz not null,
+  deleted       boolean not null,
+  valid_from    timestamptz not null,
+  valid_to      timestamptz not null
+);
+create index if not exists sessions_history_user_date_idx
+  on belast.sessions_history (user_id, date, valid_from);
+
+create table if not exists belast.injuries_history (
+  hist_id       bigint generated always as identity primary key,
+  id            uuid not null,
+  user_id       uuid not null,
+  date          date not null,
+  body_part     text not null,
+  pain          int  not null,
+  note          text,
+  updated_at    timestamptz not null,
+  deleted       boolean not null,
+  valid_from    timestamptz not null,
+  valid_to      timestamptz not null
+);
+create index if not exists injuries_history_user_date_idx
+  on belast.injuries_history (user_id, date, valid_from);
+
+create table if not exists belast.daily_entries_history (
+  hist_id         bigint generated always as identity primary key,
+  id              uuid not null,
+  user_id         uuid not null,
+  date            date not null,
+  sleep_score     int,
+  sleep_hours     int,
+  nutrition_score int,
+  rest_day        boolean not null,
+  note            text,
+  updated_at      timestamptz not null,
+  deleted         boolean not null,
+  valid_from      timestamptz not null,
+  valid_to        timestamptz not null
+);
+create index if not exists daily_entries_history_user_date_idx
+  on belast.daily_entries_history (user_id, date, valid_from);
+
+-- Full oppsett av v2-triggere, RLS, realtime og delete_all_my_v2_data()
+-- finnes i supabase/migrations/005_v2_tables.sql.
+
+-- ============================================================================
 -- Ferdig! Etter dette:
 --   1. Gå til Authentication → Providers → Email
 --   2. FJERN haken for "Confirm email" (kritisk for første innlogging)

@@ -41,10 +41,18 @@ function SyncIndicator({ state }: { state: SyncState }) {
 export default function App() {
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [tab, setTab] = useState<Tab>('home');
+  const [logDate, setLogDate] = useState<string | undefined>(undefined);
   const [refreshKey, setRefreshKey] = useState(0);
   const [playerName, setPlayerName] = useState('');
   const [lightMode, setLightMode] = useState(false);
   const [syncState, setSyncState] = useState<SyncState>(syncManager.getState());
+
+  const navigate = useCallback((nextTab: Tab, date?: string) => {
+    if (nextTab === 'log') {
+      setLogDate(date);
+    }
+    setTab(nextTab);
+  }, []);
 
   const refreshPlayerName = useCallback(async () => {
     setPlayerName(await getPlayerName());
@@ -143,8 +151,8 @@ export default function App() {
       </header>
 
       <main className="px-4 pt-4">
-        {tab === 'home' && <Home key={`h${refreshKey}`} onNavigate={setTab} playerName={playerName} />}
-        {tab === 'log' && <Log key={`l${refreshKey}`} onSaved={bump} />}
+        {tab === 'home' && <Home key={`h${refreshKey}`} onNavigate={navigate} playerName={playerName} />}
+        {tab === 'log' && <Log key={`l${refreshKey}`} onSaved={bump} initialDate={logDate} />}
         {tab === 'stats' && <Stats key={`s${refreshKey}`} />}
         {tab === 'settings' && (
           <Settings
