@@ -60,11 +60,15 @@ export function entriesInWindow(
   return entries.filter((e) => days.has(e.date));
 }
 
-/** Nåværende registreringsstreak: antall sammenhengende dager med post bakover fra i dag. */
+/**
+ * Nåværende registreringsstreak: antall sammenhengende dager med post.
+ * Teller med i dag dersom i dag er loggført; ellers telles bakover fra i går.
+ */
 export function currentStreak(entries: { date: string }[], now: Date = new Date()): number {
   const set = new Set(entries.map((e) => e.date));
   let streak = 0;
-  let cursor = startOfDay(now);
+  const today = startOfDay(now);
+  let cursor = set.has(toISODate(today)) ? today : addDays(today, -1);
   while (set.has(toISODate(cursor))) {
     streak++;
     cursor = addDays(cursor, -1);

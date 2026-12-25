@@ -10,7 +10,16 @@ import {
   heatmapData,
   loadVsPain,
   consecutiveHighPainDays,
-  loadChangePercent
+  loadChangePercent,
+  dayLoadAU,
+  acwrZoneAU,
+  computeAUACWR,
+  weeklyLoadACWRSeries,
+  computeReadiness,
+  rpeByActivitySeries,
+  activityRpeSummaries,
+  hoursTrainedLast7Days,
+  dailyStats30Series
 } from '../src/lib/stats';
 import { currentStreak, longestStreak, windowDays, entriesInWindow, toISODate, weekStartISO } from '../src/lib/dates';
 import { addDays, startOfDay } from 'date-fns';
@@ -338,5 +347,239 @@ describe('varsler og endring', () => {
   it('loadChangePercent er null når forrige periode er 0', () => {
     const entries = [entry(iso(0), { load: 5 })];
     expect(loadChangePercent(entries, 7, NOW)).toBeNull();
+  });
+});
+
+describe('streaks uten i dag (v2)', () => {
+  it('teller streak bakover fra i går når i dag ikke er loggført', () => {
+    const entries = [entry(iso(1)), entry(iso(2)), entry(iso(3)), entry(iso(6))];
+    expect(currentStreak(entries, NOW)).toBe(3);
+  });
+
+  it('returnerer 0 når verken i dag eller i går er loggført', () => {
+    const entries = [entry(iso(2)), entry(iso(3))];
+    expect(currentStreak(entries, NOW)).toBe(0);
+  });
+});
+
+describe('hoursTrainedLast7Days', () => {
+  it('ekskluderer i dag når i dag ikke er loggført (teller dag 1–7 bakover)', () => {
+    const entries = [
+      entry(iso(1), { durationMin: 60 }),
+      entry(iso(7), { durationMin: 90 }), // inkludert fordi i dag mangler
+      entry(iso(8), { durationMin: 120 }) // utenfor
+    ];
+    const r = hoursTrainedLast7Days(entries, NOW);
+    expect(r.includesToday).toBe(false);
+    expect(r.minutes).toBe(150);
+    expect(r.hours).toBeCloseTo(2.5);
+  });
+
+  it('inkluderer i dag når i dag er loggført (teller dag 0–6 bakover)', () => {
+    const entries = [
+      entry(iso(0), { durationMin: 60 }),
+      entry(iso(6), { durationMin: 60 }),
+      entry(iso(7), { durationMin: 90 }) // utenfor når i dag er med
+    ];
+    const r = hoursTrainedLast7Days(entries, NOW);
+    expect(r.includesToday).toBe(true);
+    expect(r.minutes).toBe(120);
+    expect(r.hours).toBeCloseTo(2);
+  });
+
+  it('ekskluderer hviledager fra treningstid', () => {
+    const entries = [
+      entry(iso(0), { activities: ['hviledag'], load: null, durationMin: 60 }),
+      entry(iso(1), { durationMin: 90 })
+    ];
+    const r = hoursTrainedLast7Days(entries, NOW);
+    expect(r.includesToday).toBe(true);
+    expect(r.minutes).toBe(90);
+  });
+});
+
+describe('dayLoadAU & computeAUACWR & weeklyLoadACWRSeries', () => {
+  it('beregner dags-AU som load × durationMin og 0 på hviledag/manglende data', () => {
+    expect(dayLoadAU(entry(iso(0), { load: 7, durationMin: 60 }))).toBe(420);
+    expect(dayLoadAU(entry(iso(0), { activities: ['hviledag'], load: null, durationMin: 60 }))).toBe(0);
+    expect(dayLoadAU(entry(iso(0), { load: 7, durationMin: undefined }))).toBe(0);
+    expect(dayLoadAU(entry(iso(0), { load: null, durationMin: 60 }))).toBe(0);
+  });
+
+  it('acwrZoneAU klassifiserer ≥ 1,5 som danger, 1,3–1,5 som high, 0,8–1,3 som sweet, < 0,8 som low', () => {
+    expect(acwrZoneAU(null)).toBe('unknown');
+    expect(acwrZoneAU(0.79)).toBe('low');
+    expect(acwrZoneAU(0.8)).toBe('sweet');
+    expect(acwrZoneAU(1.3)).toBe('sweet');
+    expect(acwrZoneAU(1.31)).toBe('high');
+    expect(acwrZoneAU(1.49)).toBe('high');
+    expect(acwrZoneAU(1.5)).toBe('danger');
+  });
+
+  it('computeAUACWR beregner ukentlig AU mot 4-ukers kronisk snitt', () => {
+    const entries: DayEntry[] = [];
+    // Akutt uke (dag 0..6): 2 økter à 600 AU = 1200 AU
+    entries.push(entry(iso(0), { load: 10, durationMin: 60 }));
+    entries.push(entry(iso(2), { load: 10, durationMin: 60 }));
+    // Kronisk (dag 7..34): 1 økt per uke à 800 AU -> snitt 800 AU/uke
+    for (const off of [8, 15, 22, 29]) {
+      entries.push(entry(iso(off), { load: 8, durationMin: 100 }));
+    }
+    const res = computeAUACWR(entries, NOW);
+    expect(res.acute).toBe(1200);
+    expect(res.chronic).toBe(800);
+    expect(res.ratio).toBeCloseTo(1.5);
+    expect(res.zone).toBe('danger');
+  });
+
+  it('weeklyLoadACWRSeries returnerer antall uker med 4-ukers kronisk snitt og bånd', () => {
+    const entries: DayEntry[] = [];
+    // 6 uker bakover med jevn belastning (1000 AU per uke)
+    for (let w = 0; w < 6; w++) {
+      entries.push(entry(iso(w * 7), { load: 10, durationMin: 100 }));
+    }
+    const series = weeklyLoadACWRSeries(entries, 4, NOW);
+    expect(series).toHaveLength(4);
+    const last = series[series.length - 1];
+    expect(last.weeklyLoadAU).toBe(1000);
+    expect(last.chronicLoadAU).toBe(1000);
+    expect(last.acwr).toBeCloseTo(1.0);
+    expect(last.zone).toBe('sweet');
+    expect(last.bandLow).toBe(800);
+    expect(last.bandSweet).toBe(500); // 1300 - 800
+    expect(last.bandAmber).toBe(200); // 1500 - 1300
+  });
+});
+
+describe('computeReadiness (Goldilocks-flagg)', () => {
+  it('gir Nivå 1 / Tren som normalt når alt er grønt', () => {
+    const entries: DayEntry[] = [];
+    for (let w = 0; w < 5; w++) {
+      entries.push(entry(iso(w * 7), { load: 6, durationMin: 60, sleepScore: 8, nutritionScore: 8 }));
+    }
+    const r = computeReadiness(entries, NOW);
+    expect(r.level).toBe(1);
+    expect(r.call).toBe('normal');
+    expect(r.sleep.status).toBe('green');
+    expect(r.nutrition.status).toBe('green');
+    expect(r.pain.status).toBe('green');
+    expect(r.acwr.status).toBe('green');
+  });
+
+  it('gir Nivå 1 / Rom for å øke når ACWR < 0,8 og søvn/næring/smerte er grønn', () => {
+    const entries: DayEntry[] = [
+      entry(iso(0), { load: 3, durationMin: 30, sleepScore: 8, nutritionScore: 8 }), // 90 AU
+      entry(iso(8), { load: 8, durationMin: 90 }),
+      entry(iso(15), { load: 8, durationMin: 90 }),
+      entry(iso(22), { load: 8, durationMin: 90 }),
+      entry(iso(29), { load: 8, durationMin: 90 })
+    ];
+    const r = computeReadiness(entries, NOW);
+    expect(r.level).toBe(1);
+    expect(r.call).toBe('push');
+    expect(r.acwr.zone).toBe('low');
+  });
+
+  it('bytter til Nivå 2 (Tilpass belastning) ved ACWR i gul sone (1,3–1,5)', () => {
+    const entries: DayEntry[] = [
+      entry(iso(0), { load: 7, durationMin: 100, sleepScore: 8, nutritionScore: 8 }), // 700 AU
+      entry(iso(1), { load: 7, durationMin: 100, sleepScore: 8, nutritionScore: 8 }), // +700 = 1400 AU
+      entry(iso(8), { load: 10, durationMin: 100 }),
+      entry(iso(15), { load: 10, durationMin: 100 }),
+      entry(iso(22), { load: 10, durationMin: 100 }),
+      entry(iso(29), { load: 10, durationMin: 100 }) // chronic = 1000 AU -> ACWR = 1.4
+    ];
+    const r = computeReadiness(entries, NOW);
+    expect(r.level).toBe(2);
+    expect(r.call).toBe('modify');
+    expect(r.acwr.status).toBe('amber');
+  });
+
+  it('bytter til Nivå 2 (Ro ned) ved ACWR ≥ 1,5', () => {
+    const entries: DayEntry[] = [
+      entry(iso(0), { load: 8, durationMin: 100, sleepScore: 8, nutritionScore: 8 }),
+      entry(iso(1), { load: 8, durationMin: 100, sleepScore: 8, nutritionScore: 8 }), // 1600 AU
+      entry(iso(8), { load: 10, durationMin: 100 }),
+      entry(iso(15), { load: 10, durationMin: 100 }),
+      entry(iso(22), { load: 10, durationMin: 100 }),
+      entry(iso(29), { load: 10, durationMin: 100 }) // chronic = 1000 AU -> ACWR = 1.6
+    ];
+    const r = computeReadiness(entries, NOW);
+    expect(r.level).toBe(2);
+    expect(r.call).toBe('recover');
+    expect(r.acwr.status).toBe('red');
+  });
+
+  it('bytter til Nivå 2 ved moderat/sterk smerte eller lav søvn/næring', () => {
+    const moderatePain = computeReadiness([
+      entry(iso(0), { pains: [{ bodyPart: 'kne', level: 4 }], sleepScore: 8, nutritionScore: 8 })
+    ], NOW);
+    expect(moderatePain.level).toBe(2);
+    expect(moderatePain.call).toBe('modify');
+    expect(moderatePain.pain.status).toBe('amber');
+
+    const highPain = computeReadiness([
+      entry(iso(0), { pains: [{ bodyPart: 'kne', level: 7 }], sleepScore: 8, nutritionScore: 8 })
+    ], NOW);
+    expect(highPain.level).toBe(2);
+    expect(highPain.call).toBe('recover');
+    expect(highPain.pain.status).toBe('red');
+
+    const lowSleep = computeReadiness([
+      entry(iso(0), { sleepScore: 4, nutritionScore: 8 })
+    ], NOW);
+    expect(lowSleep.level).toBe(2);
+    expect(lowSleep.call).toBe('modify');
+    expect(lowSleep.sleep.status).toBe('red');
+  });
+});
+
+describe('rpeByActivitySeries, activityRpeSummaries & dailyStats30Series', () => {
+  it('filtrerer RPE-trend etter aktivitetstype og hopper over hviledag', () => {
+    const entries = [
+      entry(iso(5), { activities: ['trening_akademi'], load: 6, durationMin: 60 }),
+      entry(iso(3), { activities: ['kamp_akademi', 'egentrening'], load: 9, durationMin: 90 }),
+      entry(iso(2), { activities: ['hviledag'], load: null }),
+      entry(iso(1), { activities: ['trening_akademi'], load: 7, durationMin: 75 })
+    ];
+    const all = rpeByActivitySeries(entries, 'all', 30, NOW);
+    expect(all).toHaveLength(3);
+    expect(all.map((p) => p.rpe)).toEqual([6, 9, 7]);
+
+    const trening = rpeByActivitySeries(entries, 'trening_akademi', 30, NOW);
+    expect(trening).toHaveLength(2);
+    expect(trening.map((p) => p.rpe)).toEqual([6, 7]);
+  });
+
+  it('oppsummerer RPE og varighet per aktivitetstype', () => {
+    const entries = [
+      entry(iso(5), { activities: ['trening_akademi'], load: 6, durationMin: 60 }),
+      entry(iso(1), { activities: ['trening_akademi'], load: 8, durationMin: 90 }),
+      entry(iso(2), { activities: ['kamp_akademi'], load: 9, durationMin: 80 })
+    ];
+    const sum = activityRpeSummaries(entries, 90, NOW);
+    expect(sum[0].key).toBe('trening_akademi');
+    expect(sum[0].count).toBe(2);
+    expect(sum[0].avgRpe).toBeCloseTo(7);
+    expect(sum[0].maxRpe).toBe(8);
+    expect(sum[0].avgDurationMin).toBeCloseTo(75);
+  });
+
+  it('dailyStats30Series returnerer 30 dager med AU-belastning og null for manglende søvn/næring', () => {
+    const entries = [
+      entry(iso(0), { load: 7, durationMin: 60, sleepScore: 8, nutritionScore: 7 }),
+      entry(iso(2), { activities: ['hviledag'], load: null, sleepScore: 9 })
+    ];
+    const s = dailyStats30Series(entries, 30, NOW);
+    expect(s).toHaveLength(30);
+    expect(s[29].loadAU).toBe(420);
+    expect(s[29].durationMin).toBe(60);
+    expect(s[29].sleepScore).toBe(8);
+    expect(s[29].nutritionScore).toBe(7);
+    expect(s[28].loadAU).toBe(0);
+    expect(s[28].sleepScore).toBeNull();
+    expect(s[27].loadAU).toBe(0);
+    expect(s[27].sleepScore).toBe(9);
+    expect(s[27].nutritionScore).toBeNull();
   });
 });

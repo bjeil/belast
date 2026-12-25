@@ -15,19 +15,8 @@ import {
   getDirtyCategories,
   markCategorySynced,
   getCategoryRow,
-  saveCategoryRow,
   saveCategoryRowFromCloud
 } from './categories';
-import {
-  getDirtyPlans,
-  getPlan,
-  getPlanTombstones,
-  markPlanSynced,
-  markPlanTombstoneSynced,
-  savePlan,
-  savePlanFromCloud,
-  removePlanLocally
-} from './plans';
 import {
   entryToRow,
   rowToEntry,
@@ -35,15 +24,11 @@ import {
   categoryToRow,
   rowToCategory,
   sameCategoryContent,
-  planToRow,
-  rowToPlan,
-  samePlanContent,
   type DayEntryRow,
-  type CategoryRow,
-  type WeekPlanRow
+  type CategoryRow
 } from './supabaseTypes';
 import { migrateLegacyActivityKeys, migrateRestDayLoadToNull } from './migrations';
-import type { Category, DayEntry, WeekPlan } from './types';
+import type { Category, DayEntry } from './types';
 
 /**
  * Synkronisering mellom lokal IndexedDB og Supabase.
@@ -141,8 +126,7 @@ class SyncManager {
   private async countPending(): Promise<number> {
     const days = (await getDirtySyncMeta()).length;
     const cats = (await getDirtyCategories()).length;
-    const plans = (await getDirtyPlans()).length + (await getPlanTombstones()).length;
-    return days + cats + plans;
+    return days + cats;
   }
 
   /** Kjører én-gangs migreringer (gamle aktivitetsnøkler, hviledag-load). */
@@ -170,7 +154,7 @@ class SyncManager {
     }
     this.syncing = true;
     this.setState({ status: 'syncing', lastError: null });
-    // Feil fra kategorier/planer samles her — dag-synken skal aldri ta ned resten,
+    // Feil fra kategorier samles her — dag-synken skal aldri ta ned resten,
     // men brukeren skal se at noe feilet (ellers sitter man igjen med «Venter på synk»).
     const softErrors: string[] = [];
     try {
@@ -187,15 +171,6 @@ class SyncManager {
             const msg = e instanceof Error ? e.message : String(e);
             console.warn('[belast] Kategorisynk feilet (ikke kritisk):', e);
             softErrors.push(friendlySyncError('Kategorier', msg));
-          }
-          // Plansynk er «best effort» på samme måte
-          try {
-            await this.pushPlans(userId);
-            await this.pullPlans(userId);
-          } catch (e) {
-            const msg = e instanceof Error ? e.message : String(e);
-            console.warn('[belast] Plansynk feilet (ikke kritisk):', e);
-            softErrors.push(friendlySyncError('Planer', msg));
           }
         })(),
         SYNC_TIMEOUT_MS,
@@ -372,83 +347,6 @@ class SyncManager {
     }
   }
 
-  /** Push dirty planer + tombstones (sletting) til skyen. Samler feil — én feil stopper ikke resten. */
-  private async pushPlans(userId: string): Promise<void> {
-    const errors: string[] = [];
-    const tombstones = await getPlanTombstones();
-    for (const tomb of tombstones) {
-      const { error } = await supabase.from('week_plans').upsert(
-        {
-          id: tomb.id,
-          user_id: userId,
-          name: '',
-          favorite: false,
-          days: [],
-          updated_at: new Date().toISOString(),
-          deleted: true
-        },
-        { onConflict: 'id' }
-      );
-      if (error) {
-        errors.push(`sletting ${tomb.id}: ${error.message}`);
-        continue; // ikke marker som synced — prøves igjen neste runde
-      }
-      await markPlanTombstoneSynced(tomb.id);
-    }
-    const dirtyPlans = await getDirtyPlans();
-    for (const plan of dirtyPlans) {
-      const { error } = await supabase
-        .from('week_plans')
-        .upsert(planToRow(plan, userId), { onConflict: 'id' });
-      if (error) {
-        errors.push(`plan «${plan.name}": ${error.message}`);
-        continue; // ikke marker som synced — prøves igjen neste runde
-      }
-      await markPlanSynced(plan.id);
-    }
-    if (errors.length > 0) {
-      throw new Error(`Push planer feilet (${errors.length} av ${tombstones.length + dirtyPlans.length}): ${errors[0]}`);
-    }
-  }
-
-  /** Pull planer fra skyen (sist-skrevet-vinner per id). */
-  private async pullPlans(userId: string): Promise<void> {
-    const { data, error } = await supabase
-      .from('week_plans')
-      .select('*')
-      .eq('user_id', userId);
-    if (error) throw new Error(`Pull planer feilet: ${error.message}`);
-    if (!data) return;
-
-    const tombstoneIds = new Set((await getPlanTombstones()).map((t) => t.id));
-
-    for (const raw of data as WeekPlanRow[]) {
-      const local = await getPlan(raw.id);
-
-      if (raw.deleted) {
-        // Sletting i skyen → slett lokalt uten tombstone (med mindre lokal er dirty og nyere)
-        if (local && local.dirty && new Date(local.updatedAt) > new Date(raw.updated_at)) {
-          continue; // lokal endring vinner, vil pushes tilbake
-        }
-        if (local) await removePlanLocally(raw.id);
-        continue;
-      }
-
-      const cloudPlan = rowToPlan(raw);
-      if (!local) {
-        await savePlanFromCloud(cloudPlan);
-        continue;
-      }
-      if (tombstoneIds.has(raw.id)) continue; // lokal sletting venter på push
-      if (local.dirty && new Date(local.updatedAt) > new Date(raw.updated_at)) {
-        continue; // lokal endring vinner, pushes neste runde
-      }
-      if (new Date(raw.updated_at) >= new Date(local.updatedAt) && !samePlanContent(local, cloudPlan)) {
-        await savePlanFromCloud(cloudPlan);
-      }
-    }
-  }
-
   /** Full nedlasting fra skyen (første innlogging på ny enhet). Overskriver ikke dirty lokale rader. */
   async fullDownload(): Promise<{ imported: number; skipped: number }> {
     const userId = await getUserId();
@@ -474,7 +372,6 @@ class SyncManager {
       imported++;
     }
     await this.pullCategories(userId);
-    await this.pullPlans(userId);
     this.setState({ pendingPush: await this.countPending() });
     return { imported, skipped };
   }
@@ -486,7 +383,7 @@ class SyncManager {
   }
 
   /** Eksporter alle rader fra skyen (for backup/deling). */
-  async exportCloudData(): Promise<{ entries: DayEntry[]; categories: Category[]; plans: WeekPlan[] }> {
+  async exportCloudData(): Promise<{ entries: DayEntry[]; categories: Category[] }> {
     const userId = await getUserId();
     if (!userId) throw new Error('Ikke logget inn');
     const { data, error } = await supabase
@@ -501,16 +398,9 @@ class SyncManager {
       .select('*')
       .eq('user_id', userId);
     if (catError) throw new Error(`Eksport kategorier feilet: ${catError.message}`);
-    const { data: planData, error: planError } = await supabase
-      .from('week_plans')
-      .select('*')
-      .eq('user_id', userId)
-      .eq('deleted', false);
-    if (planError) throw new Error(`Eksport planer feilet: ${planError.message}`);
     return {
       entries: ((data ?? []) as DayEntryRow[]).map((r) => rowToEntry({ ...r, pains: r.pains ?? [] })),
-      categories: ((catData ?? []) as CategoryRow[]).map(rowToCategory),
-      plans: ((planData ?? []) as WeekPlanRow[]).map(rowToPlan)
+      categories: ((catData ?? []) as CategoryRow[]).map(rowToCategory)
     };
   }
 
@@ -528,13 +418,6 @@ class SyncManager {
       .on(
         'postgres_changes',
         { event: '*', schema: 'belast', table: 'categories' },
-        () => {
-          void this.sync();
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'belast', table: 'week_plans' },
         () => {
           void this.sync();
         }

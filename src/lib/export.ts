@@ -1,4 +1,4 @@
-import type { Category, DayEntry, WeekPlan } from './types';
+import type { Category, DayEntry } from './types';
 import { categoryLabel } from './categories';
 import { formatDayLong } from './dates';
 
@@ -8,21 +8,18 @@ export interface BackupFile {
   exportedAt: string;
   categories?: Category[]; // brukerens kategorier (etiketter)
   entries: DayEntry[];
-  plans?: WeekPlan[]; // brukerens ukeplaner (versjon 3)
 }
 
 export function buildBackup(
   entries: DayEntry[],
-  categories: Category[] = [],
-  plans: WeekPlan[] = []
+  categories: Category[] = []
 ): BackupFile {
   return {
     format: 'belast-backup',
     version: 3,
     exportedAt: new Date().toISOString(),
     categories,
-    entries,
-    plans
+    entries
   };
 }
 
@@ -31,9 +28,9 @@ export function downloadJson(data: unknown, filename: string): void {
   triggerDownload(blob, filename);
 }
 
-export function exportBackup(entries: DayEntry[], categories: Category[] = [], plans: WeekPlan[] = []): void {
+export function exportBackup(entries: DayEntry[], categories: Category[] = []): void {
   const date = new Date().toISOString().slice(0, 10);
-  downloadJson(buildBackup(entries, categories, plans), `belast-backup-${date}.json`);
+  downloadJson(buildBackup(entries, categories), `belast-backup-${date}.json`);
 }
 
 export function parseBackup(text: string): BackupFile {
