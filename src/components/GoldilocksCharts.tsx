@@ -1,0 +1,422 @@
+import { useMemo, useState } from 'react';
+import {
+  Area,
+  Bar,
+  CartesianGrid,
+  ComposedChart,
+  Line,
+  LineChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis
+} from 'recharts';
+import type { Category, DayEntry } from '../lib/types';
+import { categoryLabel } from '../lib/categories';
+import {
+  ACWR_AU_ZONE_LABELS,
+  rpeByActivitySeries,
+  type RagStatus,
+  type ReadinessSummary,
+  type WeeklyLoadACWRPoint
+} from '../lib/stats';
+import { formatDayShort } from '../lib/dates';
+import { chartTheme, chartTooltipStyle } from '../lib/theme';
+import { Card, CardTitle } from './ui';
+
+function ragDotClass(status: RagStatus): string {
+  switch (status) {
+    case 'green':
+      return 'bg-emerald-500 dark:bg-emerald-400';
+    case 'amber':
+      return 'bg-amber-500 dark:bg-amber-400';
+    case 'red':
+      return 'bg-app-pain-soft';
+    case 'low':
+      return 'bg-sky-500 dark:bg-sky-400';
+    default:
+      return 'bg-app-text/30';
+  }
+}
+
+function ragBorderClass(status: RagStatus): string {
+  switch (status) {
+    case 'green':
+      return 'border-emerald-500/30 bg-emerald-500/10';
+    case 'amber':
+      return 'border-amber-500/35 bg-amber-500/10';
+    case 'red':
+      return 'border-app-pain-soft/40 bg-app-pain-soft/15';
+    case 'low':
+      return 'border-sky-500/30 bg-sky-500/10';
+    default:
+      return 'border-app-border/15 bg-app-surface-deep/40';
+  }
+}
+
+function ragTextClass(status: RagStatus): string {
+  switch (status) {
+    case 'green':
+      return 'text-emerald-600 dark:text-emerald-400';
+    case 'amber':
+      return 'text-amber-600 dark:text-amber-400';
+    case 'red':
+      return 'text-app-pain-soft';
+    case 'low':
+      return 'text-sky-600 dark:text-sky-400';
+    default:
+      return 'text-app-text/60';
+  }
+}
+
+/** A. Beredskap og restitusjon – kompakt RAG-stripe + Nivå 1 / Nivå 2-anbefaling. */
+export function ReadinessStrip({ readiness }: { readiness: ReadinessSummary }) {
+  const bannerStyle =
+    readiness.call === 'recover'
+      ? 'border-app-pain-soft/50 bg-app-pain-soft/15'
+      : readiness.call === 'modify'
+        ? 'border-amber-500/45 bg-amber-500/10'
+        : readiness.call === 'push'
+          ? 'border-sky-500/40 bg-sky-500/10'
+          : 'border-emerald-500/40 bg-emerald-500/10';
+
+  const badgeStyle =
+    readiness.call === 'recover'
+      ? 'bg-app-pain-soft text-white'
+      : readiness.call === 'modify'
+        ? 'bg-amber-500 text-slate-950'
+        : readiness.call === 'push'
+          ? 'bg-sky-500 text-slate-950'
+          : 'bg-emerald-500 text-slate-950';
+
+  const flags = [
+    { key: 'sleep', title: 'Søvn', flag: readiness.sleep },
+    { key: 'nutrition', title: 'Næring', flag: readiness.nutrition },
+    { key: 'pain', title: 'Smerte', flag: readiness.pain },
+    { key: 'acwr', title: 'ACWR', flag: readiness.acwr }
+  ];
+
+  return (
+    <Card className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <CardTitle className="mb-0">Beredskap og restitusjon</CardTitle>
+        <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider ${badgeStyle}`}>
+          Nivå {readiness.level}
+        </span>
+      </div>
+
+      <div className={`rounded-xl border p-3 ${bannerStyle}`}>
+        <p className="font-display text-sm uppercase tracking-wide text-app-text">
+          {readiness.headline}
+        </p>
+        <p className="mt-1 text-xs leading-relaxed text-app-text/80">
+          {readiness.advice}
+        </p>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {flags.map(({ key, title, flag }) => (
+          <div
+            key={key}
+            className={`rounded-xl border px-2.5 py-2 ${ragBorderClass(flag.status)}`}
+          >
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-app-text/60">
+                {title}
+              </span>
+              <span className={`h-2.5 w-2.5 rounded-full ${ragDotClass(flag.status)}`} />
+            </div>
+            <p className={`mt-0.5 font-display text-base leading-tight ${ragTextClass(flag.status)}`}>
+              {flag.valueLabel}
+            </p>
+            <p className="mt-0.5 truncate text-[10px] text-app-text/60" title={flag.detail}>
+              {flag.detail}
+            </p>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+/** B. Ukentlig belastning (AU) mot 4-ukers kronisk snitt med skyggelagte ACWR-bånd. */
+export function WeeklyLoadACWRChart({
+  data,
+  title = 'Ukentlig belastning og ACWR'
+}: {
+  data: WeeklyLoadACWRPoint[];
+  title?: string;
+}) {
+  const ct = useMemo(() => chartTheme(), []);
+  const chartData = useMemo(
+    () =>
+      data.map((w) => ({
+        ...w,
+        label: formatDayShort(w.weekStart)
+      })),
+    [data]
+  );
+
+  const latest = data[data.length - 1];
+  const hasAnyLoad = data.some((w) => w.weeklyLoadAU > 0);
+
+  return (
+    <Card>
+      <div className="mb-3 flex items-baseline justify-between gap-2">
+        <CardTitle className="mb-0">{title}</CardTitle>
+        {latest?.acwr != null && (
+          <span className="text-xs font-semibold text-app-text/75">
+            ACWR: <strong className="text-app-gold">{latest.acwr.toFixed(2)}</strong>
+          </span>
+        )}
+      </div>
+
+      {!hasAnyLoad ? (
+        <p className="text-sm text-app-text/60">
+          Registrer både belastning (RPE) og varighet (min) for å se ukentlig AU-belastning og ACWR.
+        </p>
+      ) : (
+        <>
+          <div className="h-52 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={chartData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={ct.grid} strokeOpacity={0.12} vertical={false} />
+                <XAxis dataKey="label" tick={{ fill: ct.tick, fontSize: 10 }} minTickGap={16} />
+                <YAxis tick={{ fill: ct.tick, fontSize: 10 }} />
+                <Tooltip
+                  contentStyle={chartTooltipStyle()}
+                  labelFormatter={(l) => `Uke fra ${l}`}
+                  formatter={(v: number, name: string, item: { payload?: WeeklyLoadACWRPoint }) => {
+                    if (name === 'bandLow' || name === 'bandSweet' || name === 'bandAmber') {
+                      return [null, null];
+                    }
+                    if (name === 'Ukebelastning') {
+                      const acwrTxt =
+                        item.payload?.acwr != null
+                          ? ` (ACWR ${item.payload.acwr.toFixed(2)} · ${ACWR_AU_ZONE_LABELS[item.payload.zone]})`
+                          : '';
+                      return [`${v} AU${acwrTxt}`, 'Uke'];
+                    }
+                    if (name === '4-ukers snitt') {
+                      return [`${v} AU`, '4-ukers snitt'];
+                    }
+                    return [v, name];
+                  }}
+                />
+                {/* Skyggelagte ACWR-bånd rundt 4-ukers kronisk snitt */}
+                <Area
+                  type="monotone"
+                  dataKey="bandLow"
+                  stackId="acwrBand"
+                  stroke="none"
+                  fill="transparent"
+                  isAnimationActive={false}
+                  legendType="none"
+                  tooltipType="none"
+                />
+                <Area
+                  type="monotone"
+                  dataKey="bandSweet"
+                  stackId="acwrBand"
+                  stroke="none"
+                  fill="#10b981"
+                  fillOpacity={0.18}
+                  isAnimationActive={false}
+                  legendType="none"
+                  tooltipType="none"
+                />
+                <Area
+                  type="monotone"
+                  dataKey="bandAmber"
+                  stackId="acwrBand"
+                  stroke="none"
+                  fill="#f59e0b"
+                  fillOpacity={0.18}
+                  isAnimationActive={false}
+                  legendType="none"
+                  tooltipType="none"
+                />
+                <Bar
+                  dataKey="weeklyLoadAU"
+                  fill={ct.loadMid}
+                  fillOpacity={0.78}
+                  stroke={ct.gold}
+                  strokeWidth={1}
+                  radius={[5, 5, 0, 0]}
+                  name="Ukebelastning"
+                />
+                <Line
+                  type="monotone"
+                  dataKey="chronicLoadAU"
+                  stroke={ct.gold}
+                  strokeWidth={2}
+                  strokeDasharray="5 3"
+                  dot={false}
+                  connectNulls
+                  name="4-ukers snitt"
+                />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-app-text/60">
+            <span className="flex items-center gap-1">
+              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-emerald-500/40" />
+              0,8–1,3 grønn sone
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-amber-500/40" />
+              1,3–1,5 gul advarsel
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="inline-block h-0.5 w-3 bg-app-gold" />
+              4-ukers snitt
+            </span>
+          </div>
+          <p className="mt-1.5 text-[11px] leading-relaxed text-app-text/55">
+            AU = dags-RPE × minutter. ACWR er en sammenligning mot eget snitt, ikke en skadeprediktor –
+            over 1,3 bør man holde igjen på ekstra egenvolum og prioritere restitusjon.
+          </p>
+        </>
+      )}
+    </Card>
+  );
+}
+
+/** C. RPE-trend etter økt-/aktivitetstype («skjult tretthet»-sjekk). */
+export function RpeByTypeChart({
+  entries,
+  categories,
+  days = 60,
+  title = 'RPE-trend per aktivitetstype'
+}: {
+  entries: DayEntry[];
+  categories: Category[];
+  days?: number;
+  title?: string;
+}) {
+  const ct = useMemo(() => chartTheme(), []);
+  const [selectedType, setSelectedType] = useState<string>('all');
+
+  const availableTypes = useMemo(() => {
+    const counts = new Map<string, number>();
+    const allPoints = rpeByActivitySeries(entries, 'all', days);
+    for (const p of allPoints) {
+      for (const act of p.activities) {
+        counts.set(act, (counts.get(act) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([key, count]) => ({
+        key,
+        label: categoryLabel(categories, 'activity', key).label,
+        count
+      }));
+  }, [entries, categories, days]);
+
+  const series = useMemo(
+    () =>
+      rpeByActivitySeries(entries, selectedType, days).map((p) => ({
+        ...p,
+        label: formatDayShort(p.date)
+      })),
+    [entries, selectedType, days]
+  );
+
+  const avgRpe = useMemo(() => {
+    if (series.length === 0) return null;
+    return series.reduce((s, p) => s + p.rpe, 0) / series.length;
+  }, [series]);
+
+  return (
+    <Card>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <CardTitle className="mb-0">{title}</CardTitle>
+        {avgRpe !== null && (
+          <span className="text-xs text-app-text/65">
+            Snitt: <strong className="text-app-gold">{avgRpe.toFixed(1)}</strong>
+          </span>
+        )}
+      </div>
+
+      {availableTypes.length > 0 && (
+        <div className="mb-3 flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSelectedType('all')}
+            className={`chip px-2.5 py-1 text-xs ${
+              selectedType === 'all'
+                ? 'border-app-gold bg-app-gold/20 text-app-gold'
+                : 'border-app-border/20 text-app-text/70'
+            }`}
+          >
+            Alle
+          </button>
+          {availableTypes.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => setSelectedType(t.key)}
+              className={`chip px-2.5 py-1 text-xs ${
+                selectedType === t.key
+                  ? 'border-app-gold bg-app-gold/20 text-app-gold'
+                  : 'border-app-border/20 text-app-text/70'
+              }`}
+            >
+              {t.label} ({t.count})
+            </button>
+          ))}
+        </div>
+      )}
+
+      {series.length === 0 ? (
+        <p className="text-sm text-app-text/60">
+          Ingen registrerte økter med RPE siste {days} dager.
+        </p>
+      ) : (
+        <div className="h-44 w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={series} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke={ct.grid} strokeOpacity={0.12} vertical={false} />
+              <XAxis dataKey="label" tick={{ fill: ct.tick, fontSize: 10 }} minTickGap={20} />
+              <YAxis domain={[1, 10]} ticks={[2, 4, 6, 8, 10]} tick={{ fill: ct.tick, fontSize: 10 }} />
+              {avgRpe !== null && (
+                <ReferenceLine
+                  y={avgRpe}
+                  stroke={ct.tick}
+                  strokeOpacity={0.35}
+                  strokeDasharray="4 4"
+                />
+              )}
+              <Tooltip
+                contentStyle={chartTooltipStyle()}
+                formatter={(v: number, _name: string, item: { payload?: { durationMin: number; loadAU: number } }) => {
+                  const extra =
+                    item.payload && item.payload.durationMin > 0
+                      ? ` · ${item.payload.durationMin} min (${item.payload.loadAU} AU)`
+                      : '';
+                  return [`RPE ${v}/10${extra}`, 'Belastning'];
+                }}
+              />
+              <Line
+                type="monotone"
+                dataKey="rpe"
+                stroke={ct.gold}
+                strokeWidth={2}
+                dot={{ r: 3, fill: ct.gold }}
+                activeDot={{ r: 5 }}
+                name="RPE"
+              />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+
+      <p className="mt-1.5 text-[11px] leading-relaxed text-app-text/55">
+        RPE-hopp på en vanlig rutineøkt kan tyde på manglende restitusjon. Lavere RPE ved samme mengde
+        tyder på god fremgang.
+      </p>
+    </Card>
+  );
+}

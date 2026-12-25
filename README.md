@@ -18,30 +18,27 @@ Loggfør treningshverdagen – laget i Viking FK-tema
 - Månedskalender med fargekoding – trykk på **hvilken som helst tidligere dag** for å
   etterregistrere eller rette
 
-**Ukeplanlegger**
-- Lag et vilkårlig antall ukeplaner (mandag–søndag) for å planlegge treningsopplegget
-- Per dag: planlagte økter med type trening (brukerens kategorier), planlagt
-  belastning (1–10), tid i minutter og fritekst-kommentar i liten skrift
-- **Favoritt-planer** kan merkes med ★ og sorteres øverst i listen
-- Hver plan har en **dashboard-oppsummering**: antall økter, total planlagt tid
-  (timer/minutter) og total planlagt belastning
-- Planer synkroniseres til skyen og følger med i backup/eksport
+**Hjem (Goldilocks-oversikt)**
+- **Beredskap og restitusjon** øverst: kompakt rød/gul/grønn-stripe for søvn (7 d),
+  næring (7 d), smerte (7 d) og ACWR, samlet til én konkret anbefaling (**Nivå 1**:
+  tren som normalt / rom for å øke, eller **Nivå 2**: tilpass belastning / prioriter restitusjon)
+- **Ukentlig belastning og ACWR** (siste 8 uker): ukentlig intern belastning
+  (`AU = dags-RPE × minutter`) mot 4-ukers rullerende kronisk snitt, med skyggelagte
+  ACWR-soner (0,8–1,3 grønn, 1,3–1,5 gul advarsel, ≥ 1,5 rød)
+- **RPE-trend per aktivitetstype**: filtrerbar trend over dags-RPE per økt-/aktivitetstype
+  for å fange opp skjult tretthet eller positiv adaptasjon
 
 **Statistikk**
-- Nøkkeltall for 7 / 30 / 90 dager / hele perioden: antall økter (per type),
-  total og snitt belastning, **total treningstid**, total smerte, dager med smerte,
-  **snitt søvnscore** og **snitt næringsscore**
-- **ACWR** (akutt:kronisk belastningsforhold, 7 vs 28 dager) med grønn/gul/rød sone
-- Trendlinjer for belastning, smerte, **søvn og næring** samt treningstid
-  (minutter) per dag – søvn og næring vises som stiplete linjer i samme diagram,
-  søylediagram per uke
-- Kalender-heatmap over belastning (rød ring = smerte registrert)
-- Smerte per kroppsdel, scatter-plot belastning vs smerte
-- Registreringsstreak og belastningsendring vs forrige periode
-- Smertevarsel ved smerte ≥ 6 flere dager på rad
-- **Loggtabell**: knapp på statistikksiden viser en tabell over alle datoer de
-  siste 30 dagene – dato, ukedag (man–søn), treningstid (timer), belastning (score),
-  **søvn (score)**, **næring (score)** og smerte (score)
+- **Loggtabell**: knapp øverst viser en tabell over alle datoer de siste **90 dagene** –
+  dato, ukedag (man–søn), treningstid (timer), belastning, søvn, næring og smerte
+- **Nøkkelkort**: antall dager loggført (totalt), loggestreak (ekskl. i dag med mindre
+  i dag allerede er loggført) og timer trent siste 7 dager (ekskl. i dag med mindre i dag er loggført)
+- **Separate 30-dagers diagrammer**:
+  - Belastning (AU = RPE × min) som linje med varighet (min) som søyler
+  - Søvnkvalitet per dag (1–10)
+  - Næringskvalitet per dag (1–10)
+- **Detaljerte nedbrytninger**: 12-ukers belastning/ACWR med ukeoversikt, 90-dagers
+  RPE-trend og tabell per aktivitetstype, beredskapsstatus og smerte per kroppsdel
 
 **Utseende**
 - Mørkt tema (Viking FK) eller **lyst tema** – byttes under Innstillinger → Utseende

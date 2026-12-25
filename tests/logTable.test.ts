@@ -91,4 +91,11 @@ describe('logTableRows', () => {
     expect(rows[2].load).toBeNull();
     expect(rows[2].logged).toBe(true);
   });
+
+  it('bruker 90 dager som standard', () => {
+    const rows = logTableRows([], undefined, NOW);
+    expect(rows).toHaveLength(90);
+    expect(rows[0].date).toBe(iso(0));
+    expect(rows[89].date).toBe(iso(89));
+  });
 });
