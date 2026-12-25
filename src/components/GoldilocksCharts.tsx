@@ -149,14 +149,27 @@ export function WeeklyLoadACWRChart({
   title?: string;
 }) {
   const ct = useMemo(() => chartTheme(), []);
-  const chartData = useMemo(
-    () =>
-      data.map((w) => ({
-        ...w,
-        label: formatDayShort(w.weekStart)
-      })),
-    [data]
-  );
+
+  const { yMax, yTicks, chartData } = useMemo(() => {
+    const rawMax = Math.max(
+      500,
+      ...data.map((w) => Math.max(w.weeklyLoadAU, (w.chronicLoadAU ?? 0) * 1.8))
+    );
+    const step = rawMax <= 1000 ? 200 : rawMax <= 3000 ? 500 : 1000;
+    const max = Math.ceil(rawMax / step) * step;
+    const ticks: number[] = [];
+    for (let v = 0; v <= max; v += step) ticks.push(v);
+
+    const mapped = data.map((w) => ({
+      ...w,
+      label: formatDayShort(w.weekStart),
+      bandRed:
+        w.chronicLoadAU != null
+          ? Math.max(0, max - (w.bandLow + w.bandSweet + w.bandAmber))
+          : 0
+    }));
+    return { yMax: max, yTicks: ticks, chartData: mapped };
+  }, [data]);
 
   const latest = data[data.length - 1];
   const hasAnyLoad = data.some((w) => w.weeklyLoadAU > 0);
@@ -183,12 +196,17 @@ export function WeeklyLoadACWRChart({
               <ComposedChart data={chartData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={ct.grid} strokeOpacity={0.12} vertical={false} />
                 <XAxis dataKey="label" tick={{ fill: ct.tick, fontSize: 10 }} minTickGap={16} />
-                <YAxis tick={{ fill: ct.tick, fontSize: 10 }} />
+                <YAxis domain={[0, yMax]} ticks={yTicks} tick={{ fill: ct.tick, fontSize: 10 }} />
                 <Tooltip
                   contentStyle={chartTooltipStyle()}
                   labelFormatter={(l) => `Uke fra ${l}`}
                   formatter={(v: number, name: string, item: { payload?: WeeklyLoadACWRPoint }) => {
-                    if (name === 'bandLow' || name === 'bandSweet' || name === 'bandAmber') {
+                    if (
+                      name === 'bandLow' ||
+                      name === 'bandSweet' ||
+                      name === 'bandAmber' ||
+                      name === 'bandRed'
+                    ) {
                       return [null, null];
                     }
                     if (name === 'Ukebelastning') {
@@ -220,7 +238,7 @@ export function WeeklyLoadACWRChart({
                   stackId="acwrBand"
                   stroke="none"
                   fill="#10b981"
-                  fillOpacity={0.18}
+                  fillOpacity={0.30}
                   isAnimationActive={false}
                   legendType="none"
                   tooltipType="none"
@@ -231,18 +249,30 @@ export function WeeklyLoadACWRChart({
                   stackId="acwrBand"
                   stroke="none"
                   fill="#f59e0b"
-                  fillOpacity={0.18}
+                  fillOpacity={0.30}
+                  isAnimationActive={false}
+                  legendType="none"
+                  tooltipType="none"
+                />
+                <Area
+                  type="monotone"
+                  dataKey="bandRed"
+                  stackId="acwrBand"
+                  stroke="none"
+                  fill="#ef4444"
+                  fillOpacity={0.24}
                   isAnimationActive={false}
                   legendType="none"
                   tooltipType="none"
                 />
                 <Bar
                   dataKey="weeklyLoadAU"
+                  barSize={data.length > 10 ? 10 : 14}
                   fill={ct.loadMid}
-                  fillOpacity={0.78}
+                  fillOpacity={0.85}
                   stroke={ct.gold}
                   strokeWidth={1}
-                  radius={[5, 5, 0, 0]}
+                  radius={[4, 4, 0, 0]}
                   name="Ukebelastning"
                 />
                 <Line
@@ -260,12 +290,16 @@ export function WeeklyLoadACWRChart({
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-app-text/60">
             <span className="flex items-center gap-1">
-              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-emerald-500/40" />
+              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-emerald-500/50" />
               0,8–1,3 grønn sone
             </span>
             <span className="flex items-center gap-1">
-              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-amber-500/40" />
+              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-amber-500/50" />
               1,3–1,5 gul advarsel
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-red-500/45" />
+              ≥1,5 rød sone
             </span>
             <span className="flex items-center gap-1">
               <span className="inline-block h-0.5 w-3 bg-app-gold" />

@@ -99,6 +99,11 @@ describe('getIncompleteActionDays & getCompleteDates', () => {
       { date: '2026-12-23', status: 'incomplete' },
       { date: '2026-12-22', status: 'missing' }
     ]);
+    // Standardvindu er 3 dager (i dag + 2 foregående dager: 25.12, 24.12, 23.12)
+    expect(getIncompleteActionDays(data, undefined, now)).toEqual([
+      { date: '2026-12-25', status: 'empty' },
+      { date: '2026-12-23', status: 'incomplete' }
+    ]);
     expect(getCompleteDates(data, '2026-12-25')).toEqual(['2026-12-24']);
   });
 });

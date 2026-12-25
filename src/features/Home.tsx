@@ -36,7 +36,7 @@ export default function Home({
   const readiness = useMemo(() => computeReadiness(data), [data]);
   const weeklyAcwr = useMemo(() => weeklyLoadACWRSeries(data.sessions, 8), [data.sessions]);
   const completeDates = useMemo(() => getCompleteDates(data, today), [data, today]);
-  const incompleteDays = useMemo(() => getIncompleteActionDays(data, 7), [data]);
+  const incompleteDays = useMemo(() => getIncompleteActionDays(data, 3), [data]);
 
   const { sessionsByDate, injuriesByDate, dailyByDate } = useMemo(
     () => groupV2ByDate(data),

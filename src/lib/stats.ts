@@ -505,9 +505,42 @@ export function hoursTrainedLast7Days(
   return { hours: minutes / 60, minutes, includesToday };
 }
 
+/**
+ * Vektet dags-RPE (total AU / total varighet i minutter, avrundet til 1 desimal).
+ * Faller tilbake til uvektet snitt dersom ingen økter har varighet > 0.
+ */
+export function weightedDayRpe(daySessions: SessionEntry[]): number | null {
+  if (daySessions.length === 0) return null;
+  let au = 0;
+  let dur = 0;
+  for (const s of daySessions) {
+    if (s.durationMin != null && s.durationMin > 0) {
+      au += s.rpe * s.durationMin;
+      dur += s.durationMin;
+    }
+  }
+  if (dur > 0) {
+    return Math.round((au / dur) * 10) / 10;
+  }
+  const avg = daySessions.reduce((sum, s) => sum + s.rpe, 0) / daySessions.length;
+  return Math.round(avg * 10) / 10;
+}
+
+/** Formaterer minutter til lesbar tekst (f.eks. 90 -> "1 t 30 min", 120 -> "2 t"). */
+export function formatDurationHM(minutes?: number | null): string {
+  if (minutes == null || minutes < 0) return '';
+  const total = Math.round(minutes);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  if (h === 0) return `${m} min`;
+  if (m === 0) return `${h} t`;
+  return `${h} t ${m} min`;
+}
+
 export interface DailyStats30Point {
   date: string;
   loadAU: number;
+  weightedRpe: number | null;
   sessionCount: number;
   durationMin: number;
   sleepScore: number | null;
@@ -515,7 +548,7 @@ export interface DailyStats30Point {
   nutritionScore: number | null;
 }
 
-/** Daglig serie for siste `days` dager: dagsbelastning = sum av dagens økter (sRPE AU). */
+/** Daglig serie for siste `days` dager: dagsbelastning = sum av dagens økter (sRPE AU) og vektet RPE. */
 export function dailyStats30Series(
   data: V2Data,
   days = 30,
@@ -531,6 +564,7 @@ export function dailyStats30Series(
     out.push({
       date: iso,
       loadAU: daySessions.reduce((sum, s) => sum + sessionLoadAU(s), 0),
+      weightedRpe: weightedDayRpe(daySessions),
       sessionCount: daySessions.length,
       durationMin: daySessions.reduce((sum, s) => sum + (s.durationMin ?? 0), 0),
       sleepScore: daily?.sleepScore ?? null,
@@ -572,6 +606,7 @@ export interface LogTableRow {
   weekday: string; // man, tir, ons …
   durationHours: number | null;
   loadAU: number | null; // sum sRPE AU for dagen
+  weightedRpe: number | null; // vektet dags-RPE (AU / varighet)
   avgRpe: number | null; // snitt RPE over øktene den dagen
   sessionCount: number;
   restDay: boolean;
@@ -586,7 +621,7 @@ export interface LogTableRow {
 
 /**
  * Rader for loggtabellen: alle datoer de siste `days` dagene (inkl. i dag),
- * nyeste først. Dagsbelastning = sum av dagens økter (sRPE AU).
+ * nyeste først. Dagsbelastning = sum av dagens økter (sRPE AU) og vektet RPE.
  */
 export function logTableRows(
   data: V2Data,
@@ -619,6 +654,7 @@ export function logTableRows(
       weekday: WEEKDAY_LABELS_SHORT[weekdayIndex(iso)],
       durationHours: totalMin > 0 ? totalMin / 60 : null,
       loadAU: daySessions.length > 0 && totalAU > 0 ? totalAU : null,
+      weightedRpe: weightedDayRpe(daySessions),
       avgRpe,
       sessionCount: daySessions.length,
       restDay,

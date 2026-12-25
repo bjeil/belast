@@ -46,6 +46,7 @@ import {
   todayISO,
   WEEKDAY_LABELS
 } from '../lib/dates';
+import { formatDurationHM } from '../lib/stats';
 import { Card, CardTitle, Slider, loadLabel, painLabel } from '../components/ui';
 
 interface LogProps {
@@ -53,7 +54,7 @@ interface LogProps {
   initialDate?: string;
 }
 
-const DURATION_PRESETS = [30, 60, 90];
+const DURATION_PRESETS = [30, 60, 90, 120];
 
 const STATUS_BADGE: Record<DayStatus, { label: string; cls: string }> = {
   complete: { label: 'Fullført', cls: 'bg-cal-complete text-black' },
@@ -72,6 +73,7 @@ export default function Log({ onSaved, initialDate }: LogProps) {
   const [categories, setCategories] = useState<Category[]>([]);
 
   // Økt-skjema
+  const [showSessionForm, setShowSessionForm] = useState(false);
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [sessActivity, setSessActivity] = useState<ActivityType>('');
   const [sessRpe, setSessRpe] = useState(5);
@@ -81,6 +83,7 @@ export default function Log({ onSaved, initialDate }: LogProps) {
   const [confirmDeleteSessionId, setConfirmDeleteSessionId] = useState<string | null>(null);
 
   // Skade-skjema
+  const [showInjuryForm, setShowInjuryForm] = useState(false);
   const [editingInjuryId, setEditingInjuryId] = useState<string | null>(null);
   const [injBodyPart, setInjBodyPart] = useState<BodyPart>('');
   const [injPain, setInjPain] = useState(3);
@@ -158,6 +161,7 @@ export default function Log({ onSaved, initialDate }: LogProps) {
 
   // Nullstill skjema-meldinger og valgt redigering når bruker bytter dato
   const resetSessionForm = () => {
+    setShowSessionForm(false);
     setEditingSessionId(null);
     setSessActivity(defaultActivity);
     setSessRpe(5);
@@ -167,6 +171,7 @@ export default function Log({ onSaved, initialDate }: LogProps) {
   };
 
   const resetInjuryForm = () => {
+    setShowInjuryForm(false);
     setEditingInjuryId(null);
     setInjBodyPart(defaultBodyPart);
     setInjPain(3);
@@ -238,6 +243,7 @@ export default function Log({ onSaved, initialDate }: LogProps) {
   };
 
   const startEditSession = (s: SessionEntry) => {
+    setShowSessionForm(true);
     setEditingSessionId(s.id);
     setSessActivity(s.activity);
     setSessRpe(s.rpe);
@@ -295,6 +301,7 @@ export default function Log({ onSaved, initialDate }: LogProps) {
   };
 
   const startEditInjury = (i: InjuryEntry) => {
+    setShowInjuryForm(true);
     setEditingInjuryId(i.id);
     setInjBodyPart(i.bodyPart);
     setInjPain(i.pain);
@@ -549,63 +556,35 @@ export default function Log({ onSaved, initialDate }: LogProps) {
           </div>
         )}
 
-        {/* Skjema for ny/redigert økt */}
-        <div className="space-y-4 rounded-xl border border-dashed border-app-border/20 p-3">
-          <p className="text-xs font-semibold uppercase tracking-wider text-app-text/60">
-            {editingSessionId ? 'Rediger økt' : 'Ny økt'}
-          </p>
-
-          <div className="flex flex-wrap gap-2">
-            {activityCategories.map((c) => {
-              const active = sessActivity === c.key;
-              return (
-                <button
-                  key={c.key}
-                  type="button"
-                  onClick={() => setSessActivity(c.key)}
-                  aria-pressed={active}
-                  className={`chip ${
-                    active
-                      ? 'border-app-gold bg-app-gold/20 text-app-gold'
-                      : 'border-app-border/20 text-app-text/70 hover:border-app-border/40'
-                  }`}
-                >
-                  {active ? '✓ ' : ''}
-                  {c.label}
-                </button>
-              );
-            })}
+        {/* Skjema for ny/redigert økt (ekspanderbart) */}
+        {!showSessionForm ? (
+          <div className="space-y-2">
+            {sessMsg && <p className="text-center text-xs font-medium text-app-gold">{sessMsg}</p>}
+            <button
+              type="button"
+              onClick={() => {
+                setSessMsg('');
+                setShowSessionForm(true);
+              }}
+              className="btn-primary w-full"
+            >
+              + Legg til økt
+            </button>
           </div>
-
-          <div>
-            <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-app-text/60">
-                RPE (belastning)
-              </span>
-              <span className="font-display text-lg text-app-gold">
-                {sessRpe}{' '}
-                <span className="font-body text-xs text-app-text/60">· {loadLabel(sessRpe)}</span>
-              </span>
-            </div>
-            <Slider value={sessRpe} onChange={setSessRpe} ariaLabel="RPE for økt" />
-            <div className="mt-1 flex justify-between text-[10px] text-app-text/40">
-              <span>1</span>
-              <span>10</span>
-            </div>
-          </div>
-
-          <div>
-            <p className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-app-text/60">
-              Varighet
+        ) : (
+          <div className="space-y-4 rounded-xl border border-dashed border-app-border/20 p-3">
+            <p className="text-xs font-semibold uppercase tracking-wider text-app-text/60">
+              {editingSessionId ? 'Rediger økt' : 'Ny økt'}
             </p>
-            <div className="flex flex-wrap items-center gap-2">
-              {DURATION_PRESETS.map((min) => {
-                const active = sessDuration === min;
+
+            <div className="flex flex-wrap gap-2">
+              {activityCategories.map((c) => {
+                const active = sessActivity === c.key;
                 return (
                   <button
-                    key={min}
+                    key={c.key}
                     type="button"
-                    onClick={() => setSessDuration(active ? undefined : min)}
+                    onClick={() => setSessActivity(c.key)}
                     aria-pressed={active}
                     className={`chip ${
                       active
@@ -613,47 +592,122 @@ export default function Log({ onSaved, initialDate }: LogProps) {
                         : 'border-app-border/20 text-app-text/70 hover:border-app-border/40'
                     }`}
                   >
-                    {min} min
+                    {active ? '✓ ' : ''}
+                    {c.label}
                   </button>
                 );
               })}
-              <input
-                type="number"
-                min={0}
-                max={360}
-                inputMode="numeric"
-                placeholder="min"
-                value={sessDuration ?? ''}
-                onChange={(e) =>
-                  setSessDuration(e.target.value === '' ? undefined : Number(e.target.value))
-                }
-                className="w-24 rounded-xl border border-app-border/20 bg-app-surface-deep px-3 py-2 text-sm text-app-text outline-none focus:border-app-gold"
-              />
-              <span className="text-xs text-app-text/60">min</span>
             </div>
-          </div>
 
-          <input
-            type="text"
-            placeholder="Notat til økten (valgfritt)"
-            value={sessNote}
-            onChange={(e) => setSessNote(e.target.value)}
-            className="w-full rounded-xl border border-app-border/20 bg-app-surface-deep px-3 py-2 text-sm text-app-text outline-none placeholder:text-app-text/35 focus:border-app-gold"
-          />
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider text-app-text/60">
+                  RPE (belastning)
+                </span>
+                <span className="font-display text-lg text-app-gold">
+                  {sessRpe}{' '}
+                  <span className="font-body text-xs text-app-text/60">· {loadLabel(sessRpe)}</span>
+                </span>
+              </div>
+              <Slider value={sessRpe} onChange={setSessRpe} ariaLabel="RPE for økt" />
+              <div className="mt-1 flex justify-between text-[10px] text-app-text/40">
+                <span>1</span>
+                <span>10</span>
+              </div>
+            </div>
 
-          {sessMsg && <p className="text-center text-xs font-medium text-app-gold">{sessMsg}</p>}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-app-text/60">
+                  Varighet
+                </p>
+                {sessDuration != null && sessDuration > 0 && (
+                  <span
+                    className="rounded-md bg-app-gold/15 px-2 py-0.5 text-xs font-medium text-app-gold"
+                    title={`${sessDuration} min = ${formatDurationHM(sessDuration)}`}
+                  >
+                    {formatDurationHM(sessDuration)}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {DURATION_PRESETS.map((min) => {
+                  const active = sessDuration === min;
+                  return (
+                    <button
+                      key={min}
+                      type="button"
+                      onClick={() => setSessDuration(active ? undefined : min)}
+                      aria-pressed={active}
+                      title={formatDurationHM(min)}
+                      className={`chip ${
+                        active
+                          ? 'border-app-gold bg-app-gold/20 text-app-gold'
+                          : 'border-app-border/20 text-app-text/70 hover:border-app-border/40'
+                      }`}
+                    >
+                      {min} min
+                    </button>
+                  );
+                })}
+              </div>
+              <div
+                className="mt-2 flex items-center gap-2"
+                title={sessDuration != null ? `${sessDuration} min = ${formatDurationHM(sessDuration)}` : undefined}
+              >
+                <button
+                  type="button"
+                  onClick={() => setSessDuration(Math.max(0, (sessDuration ?? 0) - 10))}
+                  className="btn-ghost px-3 py-2 text-xs font-semibold"
+                  aria-label="Trekk fra 10 minutter"
+                >
+                  −10
+                </button>
+                <input
+                  type="number"
+                  min={0}
+                  max={360}
+                  inputMode="numeric"
+                  placeholder="min"
+                  title={sessDuration != null ? formatDurationHM(sessDuration) : 'Varighet i minutter'}
+                  value={sessDuration ?? ''}
+                  onChange={(e) =>
+                    setSessDuration(e.target.value === '' ? undefined : Number(e.target.value))
+                  }
+                  className="w-24 rounded-xl border border-app-border/20 bg-app-surface-deep px-3 py-2 text-center text-sm text-app-text outline-none focus:border-app-gold"
+                />
+                <button
+                  type="button"
+                  onClick={() => setSessDuration(Math.min(360, (sessDuration ?? 0) + 10))}
+                  className="btn-ghost px-3 py-2 text-xs font-semibold"
+                  aria-label="Legg til 10 minutter"
+                >
+                  +10
+                </button>
+                <span className="text-xs text-app-text/60">min</span>
+              </div>
+            </div>
 
-          <div className="flex gap-2">
-            <button type="button" onClick={() => void handleSaveSession()} className="btn-primary flex-1">
-              {editingSessionId ? 'Oppdater økt' : 'Lagre økt'}
-            </button>
-            {editingSessionId && (
+            <input
+              type="text"
+              placeholder="Notat til økten (valgfritt)"
+              value={sessNote}
+              onChange={(e) => setSessNote(e.target.value)}
+              className="w-full rounded-xl border border-app-border/20 bg-app-surface-deep px-3 py-2 text-sm text-app-text outline-none placeholder:text-app-text/35 focus:border-app-gold"
+            />
+
+            {sessMsg && <p className="text-center text-xs font-medium text-app-gold">{sessMsg}</p>}
+
+            <div className="flex gap-2">
+              <button type="button" onClick={() => void handleSaveSession()} className="btn-primary flex-1">
+                {editingSessionId ? 'Oppdater økt' : 'Lagre økt'}
+              </button>
               <button type="button" onClick={resetSessionForm} className="btn-ghost">
                 Avbryt
               </button>
-            )}
+            </div>
           </div>
-        </div>
+        )}
       </Card>
 
       {/* 2. Skader */}
@@ -717,63 +771,82 @@ export default function Log({ onSaved, initialDate }: LogProps) {
           </div>
         )}
 
-        <div className="space-y-3 rounded-xl border border-dashed border-app-border/20 p-3">
-          <p className="text-xs font-semibold uppercase tracking-wider text-app-text/60">
-            {editingInjuryId ? 'Rediger skade' : 'Ny skade / vondt'}
-          </p>
-
-          <select
-            value={injBodyPart}
-            onChange={(e) => setInjBodyPart(e.target.value)}
-            className="w-full rounded-xl border border-app-border/20 bg-app-surface-deep px-3 py-2 text-sm text-app-text outline-none focus:border-app-gold"
-            aria-label="Kroppsdel"
-          >
-            {bodyPartCategories.map((b) => (
-              <option key={b.key} value={b.key}>
-                {b.label}
-              </option>
-            ))}
-          </select>
-
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <span className="text-xs text-app-text/60">Smertenivå</span>
-              <span className="font-display text-base text-app-pain-soft">
-                {injPain}{' '}
-                <span className="font-body text-[11px] text-app-text/60">
-                  · {painLabel(injPain)}
-                </span>
-              </span>
-            </div>
-            <Slider
-              value={injPain}
-              onChange={setInjPain}
-              variant="pain"
-              ariaLabel="Smertenivå"
-            />
-          </div>
-
-          <input
-            type="text"
-            placeholder="Kommentar (valgfritt)"
-            value={injNote}
-            onChange={(e) => setInjNote(e.target.value)}
-            className="w-full rounded-xl border border-app-border/20 bg-app-surface-deep px-3 py-2 text-sm text-app-text outline-none placeholder:text-app-text/35 focus:border-app-gold"
-          />
-
-          {injMsg && <p className="text-center text-xs font-medium text-app-gold">{injMsg}</p>}
-
-          <div className="flex gap-2">
-            <button type="button" onClick={() => void handleSaveInjury()} className="btn-ghost flex-1 border-app-pain-soft/50 text-app-pain-soft hover:bg-app-pain-soft/15">
-              {editingInjuryId ? 'Oppdater skade' : 'Lagre skade'}
+        {/* Skjema for ny/redigert skade (ekspanderbart) */}
+        {!showInjuryForm ? (
+          <div className="space-y-2">
+            {injMsg && <p className="text-center text-xs font-medium text-app-gold">{injMsg}</p>}
+            <button
+              type="button"
+              onClick={() => {
+                setInjMsg('');
+                setShowInjuryForm(true);
+              }}
+              className="btn-ghost w-full border-app-pain-soft/50 text-app-pain-soft hover:bg-app-pain-soft/15"
+            >
+              + Legg til skade
             </button>
-            {editingInjuryId && (
+          </div>
+        ) : (
+          <div className="space-y-3 rounded-xl border border-dashed border-app-border/20 p-3">
+            <p className="text-xs font-semibold uppercase tracking-wider text-app-text/60">
+              {editingInjuryId ? 'Rediger skade' : 'Ny skade / vondt'}
+            </p>
+
+            <select
+              value={injBodyPart}
+              onChange={(e) => setInjBodyPart(e.target.value)}
+              className="w-full rounded-xl border border-app-border/20 bg-app-surface-deep px-3 py-2 text-sm text-app-text outline-none focus:border-app-gold"
+              aria-label="Kroppsdel"
+            >
+              {bodyPartCategories.map((b) => (
+                <option key={b.key} value={b.key}>
+                  {b.label}
+                </option>
+              ))}
+            </select>
+
+            <div>
+              <div className="mb-1 flex items-center justify-between">
+                <span className="text-xs text-app-text/60">Smertenivå</span>
+                <span className="font-display text-base text-app-pain-soft">
+                  {injPain}{' '}
+                  <span className="font-body text-[11px] text-app-text/60">
+                    · {painLabel(injPain)}
+                  </span>
+                </span>
+              </div>
+              <Slider
+                value={injPain}
+                onChange={setInjPain}
+                variant="pain"
+                ariaLabel="Smertenivå"
+              />
+            </div>
+
+            <input
+              type="text"
+              placeholder="Kommentar (valgfritt)"
+              value={injNote}
+              onChange={(e) => setInjNote(e.target.value)}
+              className="w-full rounded-xl border border-app-border/20 bg-app-surface-deep px-3 py-2 text-sm text-app-text outline-none placeholder:text-app-text/35 focus:border-app-gold"
+            />
+
+            {injMsg && <p className="text-center text-xs font-medium text-app-gold">{injMsg}</p>}
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => void handleSaveInjury()}
+                className="btn-ghost flex-1 border-app-pain-soft/50 text-app-pain-soft hover:bg-app-pain-soft/15"
+              >
+                {editingInjuryId ? 'Oppdater skade' : 'Lagre skade'}
+              </button>
               <button type="button" onClick={resetInjuryForm} className="btn-ghost">
                 Avbryt
               </button>
-            )}
+            </div>
           </div>
-        </div>
+        )}
       </Card>
 
       {/* 3. Daglig logging (nederst) */}
