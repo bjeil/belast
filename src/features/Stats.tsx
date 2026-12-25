@@ -21,6 +21,7 @@ import {
   avgScore,
   computeReadiness,
   dailyStats30Series,
+  formatDurationHM,
   hoursTrainedLast7Days,
   logTableRows,
   painByBodyPart,
@@ -71,10 +72,14 @@ export default function Stats() {
       })),
     [data]
   );
-  const maxDuration30 = useMemo(
-    () => Math.max(30, ...daily30.map((d) => d.durationMin)),
-    [daily30]
-  );
+  const { durMax, durTicks } = useMemo(() => {
+    const maxDurRaw = Math.max(60, ...daily30.map((d) => d.durationMin));
+    const max = Math.ceil(maxDurRaw / 60) * 60;
+    const step = max <= 300 ? 60 : 120;
+    const ticks: number[] = [];
+    for (let v = 0; v <= max; v += step) ticks.push(v);
+    return { durMax: max, durTicks: ticks };
+  }, [daily30]);
   const avgSleep30 = useMemo(() => avgScore(daily30.map((d) => d.sleepScore)), [daily30]);
   const avgSleepHours30 = useMemo(() => avgScore(daily30.map((d) => d.sleepHours)), [daily30]);
   const avgNutrition30 = useMemo(() => avgScore(daily30.map((d) => d.nutritionScore)), [daily30]);
@@ -119,7 +124,7 @@ export default function Stats() {
     );
   }
 
-  const hasSleep30 = daily30.some((d) => d.sleepScore != null);
+  const hasSleep30 = daily30.some((d) => d.sleepScore != null || d.sleepHours != null);
   const hasNutrition30 = daily30.some((d) => d.nutritionScore != null);
 
   return (
@@ -154,17 +159,23 @@ export default function Stats() {
       <SectionHeading>Siste 30 dager</SectionHeading>
 
       <Card>
-        <CardTitle>Belastning (sRPE AU) og varighet – 30 dager</CardTitle>
+        <CardTitle>Vektet RPE og varighet – 30 dager</CardTitle>
         <div className="h-48 w-full">
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={daily30} margin={{ top: 6, right: 4, left: -12, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke={ct.grid} strokeOpacity={0.12} vertical={false} />
               <XAxis dataKey="label" tick={{ fill: ct.tick, fontSize: 10 }} minTickGap={24} />
-              <YAxis yAxisId="left" tick={{ fill: ct.tick, fontSize: 10 }} />
+              <YAxis
+                yAxisId="left"
+                domain={[0, 10]}
+                ticks={[0, 2, 4, 6, 8, 10]}
+                tick={{ fill: ct.tick, fontSize: 10 }}
+              />
               <YAxis
                 yAxisId="right"
                 orientation="right"
-                domain={[0, maxDuration30]}
+                domain={[0, durMax]}
+                ticks={durTicks}
                 tick={{ fill: ct.tick, fontSize: 10 }}
                 tickFormatter={(v: number) => (v > 0 ? `${v}` : '')}
               />
@@ -173,11 +184,14 @@ export default function Stats() {
                 formatter={(
                   v: number,
                   name: string,
-                  item: { payload?: { sessionCount: number } }
+                  item: { payload?: { sessionCount: number; loadAU: number } }
                 ) => {
-                  if (name === 'Varighet') return [`${v} min`, 'Varighet'];
+                  if (name === 'Varighet') {
+                    return [`${v} min (${formatDurationHM(v)})`, 'Varighet'];
+                  }
                   const cnt = item.payload?.sessionCount ?? 0;
-                  return [`${v} AU (${cnt} ${cnt === 1 ? 'økt' : 'økter'})`, 'Belastning'];
+                  const au = item.payload?.loadAU ?? 0;
+                  return [`${v} / 10 (${cnt} ${cnt === 1 ? 'økt' : 'økter'} · ${au} AU)`, 'Vektet RPE'];
                 }}
               />
               <Bar
@@ -191,17 +205,18 @@ export default function Stats() {
               <Line
                 yAxisId="left"
                 type="monotone"
-                dataKey="loadAU"
+                dataKey="weightedRpe"
                 stroke={ct.gold}
                 strokeWidth={2}
-                dot={false}
-                name="Belastning"
+                dot={{ r: 2.5, fill: ct.gold }}
+                connectNulls={false}
+                name="Vektet RPE"
               />
             </ComposedChart>
           </ResponsiveContainer>
         </div>
         <p className="mt-1 text-[11px] text-app-text/55">
-          Venstre akse: sum av øktenes sRPE i AU (gull linje). Høyre akse: total varighet i minutter (blå søyler).
+          Venstre akse: vektet RPE 0–10 (AU / varighet, gull linje). Høyre akse: varighet i minutter (blå søyler).
         </p>
       </Card>
 
@@ -225,37 +240,60 @@ export default function Stats() {
         {!hasSleep30 ? (
           <p className="text-sm text-app-text/60">Ingen søvnregistreringer siste 30 dager.</p>
         ) : (
-          <div className="h-40 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={daily30} margin={{ top: 6, right: 8, left: -20, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={ct.grid} strokeOpacity={0.12} vertical={false} />
-                <XAxis dataKey="label" tick={{ fill: ct.tick, fontSize: 10 }} minTickGap={24} />
-                <YAxis domain={[1, 10]} ticks={[2, 4, 6, 8, 10]} tick={{ fill: ct.tick, fontSize: 10 }} />
-                <ReferenceLine y={READINESS_CONFIG.sleep.greenMin} stroke="#10b981" strokeOpacity={0.35} strokeDasharray="3 3" />
-                <ReferenceLine y={READINESS_CONFIG.sleep.amberMin} stroke="#f59e0b" strokeOpacity={0.35} strokeDasharray="3 3" />
-                <Tooltip
-                  contentStyle={chartTooltipStyle()}
-                  formatter={(
-                    v: number,
-                    _name: string,
-                    item: { payload?: { sleepHours: number | null } }
-                  ) => {
-                    const hrs = item.payload?.sleepHours != null ? ` (${item.payload.sleepHours} t)` : '';
-                    return [`${v} / 10${hrs}`, 'Søvn'];
-                  }}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="sleepScore"
-                  stroke={ct.sleep}
-                  strokeWidth={2}
-                  dot={{ r: 2.5, fill: ct.sleep }}
-                  connectNulls={false}
-                  name="Søvn"
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
+          <>
+            <div className="h-44 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart data={daily30} margin={{ top: 6, right: 4, left: -20, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={ct.grid} strokeOpacity={0.12} vertical={false} />
+                  <XAxis dataKey="label" tick={{ fill: ct.tick, fontSize: 10 }} minTickGap={24} />
+                  <YAxis
+                    yAxisId="left"
+                    domain={[0, 10]}
+                    ticks={[0, 2, 4, 6, 8, 10]}
+                    tick={{ fill: ct.tick, fontSize: 10 }}
+                  />
+                  <YAxis
+                    yAxisId="right"
+                    orientation="right"
+                    domain={[0, 12]}
+                    ticks={[0, 3, 6, 9, 12]}
+                    tick={{ fill: ct.tick, fontSize: 10 }}
+                    tickFormatter={(v: number) => (v > 0 ? `${v}t` : '')}
+                  />
+                  <ReferenceLine yAxisId="left" y={READINESS_CONFIG.sleep.greenMin} stroke="#10b981" strokeOpacity={0.35} strokeDasharray="3 3" />
+                  <ReferenceLine yAxisId="left" y={READINESS_CONFIG.sleep.amberMin} stroke="#f59e0b" strokeOpacity={0.35} strokeDasharray="3 3" />
+                  <Tooltip
+                    contentStyle={chartTooltipStyle()}
+                    formatter={(v: number, name: string) => {
+                      if (name === 'Søvnlengde') return [`${v} t`, 'Søvnlengde'];
+                      return [`${v} / 10`, 'Søvnkvalitet'];
+                    }}
+                  />
+                  <Bar
+                    yAxisId="right"
+                    dataKey="sleepHours"
+                    fill={ct.sleep}
+                    fillOpacity={0.32}
+                    radius={[4, 4, 0, 0]}
+                    name="Søvnlengde"
+                  />
+                  <Line
+                    yAxisId="left"
+                    type="monotone"
+                    dataKey="sleepScore"
+                    stroke={ct.sleep}
+                    strokeWidth={2}
+                    dot={{ r: 2.5, fill: ct.sleep }}
+                    connectNulls={false}
+                    name="Søvnkvalitet"
+                  />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+            <p className="mt-1 text-[11px] text-app-text/55">
+              Venstre akse: søvnkvalitet 1–10 (linje). Høyre akse: søvnlengde 0–12 timer (søyler).
+            </p>
+          </>
         )}
       </Card>
 
@@ -441,9 +479,8 @@ function LogTable({ rows, onBack }: { rows: LogTableRow[]; onBack: () => void })
                 <th className="py-2 pr-2">Dato</th>
                 <th className="py-2 pr-2">Dag</th>
                 <th className="py-2 pr-2 text-right">Tid (t)</th>
-                <th className="py-2 pr-2 text-right">AU</th>
+                <th className="py-2 pr-2 text-right">RPE</th>
                 <th className="py-2 pr-2 text-right">Søvn</th>
-                <th className="py-2 pr-2 text-right">Timer</th>
                 <th className="py-2 pr-2 text-right">Næring</th>
                 <th className="py-2 text-right">Smerte</th>
               </tr>
@@ -462,14 +499,14 @@ function LogTable({ rows, onBack }: { rows: LogTableRow[]; onBack: () => void })
                     {r.restDay ? 'Hvile' : r.durationHours === null ? '–' : r.durationHours.toFixed(1)}
                   </td>
                   <td className="py-2 pr-2 text-right tabular-nums">
-                    {r.loadAU === null ? (
+                    {r.weightedRpe === null ? (
                       '–'
                     ) : (
                       <span
-                        title={r.avgRpe != null ? `Snitt RPE ${r.avgRpe} (${r.sessionCount} økt)` : undefined}
-                        className="font-medium text-app-gold"
+                        title={`${r.loadAU ?? 0} AU · ${r.sessionCount} ${r.sessionCount === 1 ? 'økt' : 'økter'}`}
+                        className={`inline-block min-w-8 rounded-md px-1.5 py-0.5 text-center text-xs font-semibold ${scoreBoxClass('load', Math.round(r.weightedRpe))}`}
                       >
-                        {r.loadAU}
+                        {r.weightedRpe.toFixed(1)}
                       </span>
                     )}
                   </td>
@@ -481,9 +518,6 @@ function LogTable({ rows, onBack }: { rows: LogTableRow[]; onBack: () => void })
                         {r.sleepScore}
                       </span>
                     )}
-                  </td>
-                  <td className="py-2 pr-2 text-right tabular-nums text-app-sleep">
-                    {r.sleepHours === null ? '–' : `${r.sleepHours}t`}
                   </td>
                   <td className="py-2 pr-2 text-right tabular-nums">
                     {r.nutritionScore === null ? (
@@ -509,7 +543,7 @@ function LogTable({ rows, onBack }: { rows: LogTableRow[]; onBack: () => void })
           </table>
         </div>
         <p className="mt-2 text-[11px] text-app-text/50">
-          «–» = ikke loggført eller ingen verdi. AU = sum av dagens økter (RPE × min). Smerte = sum av smertenivåer den dagen.
+          «–» = ikke loggført eller ingen verdi. RPE = vektet dags-RPE (AU / varighet). Smerte = sum av smertenivåer den dagen.
         </p>
       </Card>
     </div>

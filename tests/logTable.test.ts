@@ -50,6 +50,7 @@ describe('logTableRows (v2)', () => {
       weekday: 'søn',
       durationHours: 2.5,
       loadAU: 960, // 720 + 240
+      weightedRpe: 6.4, // 960 / 150
       avgRpe: 6,
       sessionCount: 2,
       restDay: false,

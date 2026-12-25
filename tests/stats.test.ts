@@ -8,10 +8,12 @@ import {
   computeReadiness,
   consecutiveHighPainDays,
   dailyStats30Series,
+  formatDurationHM,
   hoursTrainedLast7Days,
   painByBodyPart,
   rpeByActivitySeries,
   sessionLoadAU,
+  weightedDayRpe,
   weeklyLoadACWRSeries
 } from '../src/lib/stats';
 import type { DailyEntry, InjuryEntry, SessionEntry, V2Data } from '../src/lib/types';
@@ -275,12 +277,37 @@ describe('hoursTrainedLast7Days, rpeByActivitySeries, painByBodyPart & dailyStat
     expect(s[29]).toMatchObject({
       date: iso(0),
       loadAU: 870,
+      weightedRpe: 5.8, // 870 / 150
       sessionCount: 2,
       durationMin: 150,
       sleepScore: 8,
       sleepHours: 8,
       nutritionScore: 7
     });
+  });
+
+  it('weightedDayRpe vekter på varighet og formatDurationHM formaterer timer og minutter', () => {
+    expect(weightedDayRpe([])).toBeNull();
+    expect(weightedDayRpe([session(iso(0), { rpe: 7, durationMin: 90 })])).toBe(7);
+    expect(
+      weightedDayRpe([
+        session(iso(0), { rpe: 8, durationMin: 90 }),
+        session(iso(0), { activity: 'gym', rpe: 4, durationMin: 30 })
+      ])
+    ).toBe(7); // (720 + 120) / 120 = 7.0
+    // Fallback til uvektet snitt når ingen økt har varighet > 0
+    expect(
+      weightedDayRpe([
+        session(iso(0), { rpe: 4, durationMin: undefined }),
+        session(iso(0), { activity: 'gym', rpe: 6, durationMin: 0 })
+      ])
+    ).toBe(5);
+
+    expect(formatDurationHM(null)).toBe('');
+    expect(formatDurationHM(45)).toBe('45 min');
+    expect(formatDurationHM(60)).toBe('1 t');
+    expect(formatDurationHM(90)).toBe('1 t 30 min');
+    expect(formatDurationHM(120)).toBe('2 t');
   });
 
   it('weekStartISO følger norsk uke (mandag–søndag)', () => {

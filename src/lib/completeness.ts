@@ -166,7 +166,7 @@ export function hasAnyDayData(date: string, data: V2Data): boolean {
  */
 export function getIncompleteActionDays(
   data: V2Data,
-  lookbackDays = 7,
+  lookbackDays = 3,
   now: Date = new Date()
 ): { date: string; status: 'incomplete' | 'missing' | 'empty' }[] {
   const todayDate = startOfDay(now);
