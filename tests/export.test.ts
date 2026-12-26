@@ -3,9 +3,11 @@ import type { Category, V2Data } from '../src/lib/types';
 import {
   buildBackup,
   buildCsv,
+  buildFullXlsx,
   buildShareFilename,
   buildShareJson,
   buildShareSummary,
+  buildSimplifiedXlsx,
   computeShareMetrics,
   filterV2DataByRange,
   isValidDateRange,
@@ -13,6 +15,7 @@ import {
   resolveDateRange,
   shareExport
 } from '../src/lib/export';
+import { XLSX_MIME_TYPE } from '../src/lib/xlsx';
 import { usernameToEmail } from '../src/lib/supabase';
 
 const categories: Category[] = [
@@ -470,5 +473,229 @@ describe('shareExport', () => {
 describe('usernameToEmail', () => {
   it('trimmer, gjør små bokstaver og legger til @belast.app', () => {
     expect(usernameToEmail('  MyUser ')).toBe('myuser@belast.app');
+  });
+});
+
+function readZipEntries(bytes: Uint8Array): Map<string, string> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const decoder = new TextDecoder('utf-8');
+  const files = new Map<string, string>();
+  let offset = 0;
+  while (offset + 30 <= bytes.length && view.getUint32(offset, true) === 0x04034b50) {
+    const method = view.getUint16(offset + 8, true);
+    expect(method).toBe(0); // STORE
+    const flags = view.getUint16(offset + 6, true);
+    expect(flags & 0x0800).toBe(0x0800); // UTF-8 flag
+    const compSize = view.getUint32(offset + 18, true);
+    const nameLen = view.getUint16(offset + 26, true);
+    const extraLen = view.getUint16(offset + 28, true);
+    const name = decoder.decode(bytes.subarray(offset + 30, offset + 30 + nameLen));
+    const dataStart = offset + 30 + nameLen + extraLen;
+    const data = decoder.decode(bytes.subarray(dataStart, dataStart + compSize));
+    files.set(name, data);
+    offset = dataStart + compSize;
+  }
+  return files;
+}
+
+describe('UTF-8 & Norwegian characters (æ, ø, å)', () => {
+  it('buildCsv bruker eksplisitt UTF-8 BOM, CRLF og bevarer æøå ÆØÅ', () => {
+    const data: V2Data = {
+      sessions: [
+        {
+          id: 's-no',
+          date: '2026-12-26',
+          activity: 'kamp_akademi',
+          rpe: 7,
+          durationMin: 60,
+          note: 'Søndag morgen på banen – æøå ÆØÅ',
+          updatedAt: '2026-12-26T12:00:00.000Z'
+        }
+      ],
+      injuries: [],
+      dailyEntries: []
+    };
+    const csv = buildCsv(data, categories);
+    expect(csv.startsWith('\uFEFF')).toBe(true);
+    expect(csv).toContain('\r\n');
+    expect(csv).toContain('Søndag morgen på banen – æøå ÆØÅ');
+    const encoded = new TextEncoder().encode(csv);
+    expect(Array.from(encoded.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+  });
+
+  it('buildFullXlsx lager gyldig 4-arks .xlsx med æøå ÆØÅ, escaped XML og ingen kontolekkasje', () => {
+    const noCategories: Category[] = [
+      ...categories,
+      {
+        id: 44,
+        userId: 'secret-user-uuid',
+        dirty: true,
+        kind: 'body_part',
+        key: 'lar',
+        label: 'Lår',
+        sortOrder: 30,
+        active: true,
+        updatedAt: '2025-01-01T00:00:00.000Z'
+      }
+    ];
+    const data: V2Data = {
+      sessions: [
+        {
+          id: 's1',
+          date: '2026-12-26', // lørdag
+          activity: 'kamp_akademi',
+          rpe: 8,
+          durationMin: 90,
+          note: 'Økt på lørdag – æøå ÆØÅ & <tag>',
+          updatedAt: '2026-12-26T12:00:00.000Z'
+        }
+      ],
+      injuries: [
+        {
+          id: 'i1',
+          date: '2026-12-26',
+          bodyPart: 'lar',
+          pain: 4,
+          note: 'Sårhet i venstre lår',
+          updatedAt: '2026-12-26T13:00:00.000Z'
+        }
+      ],
+      dailyEntries: [
+        {
+          id: 'd1',
+          date: '2026-12-25',
+          sleepScore: 9,
+          sleepHours: 8,
+          nutritionScore: 8,
+          restDay: true,
+          note: 'Rolig hviledag før kamp',
+          updatedAt: '2026-12-25T20:00:00.000Z'
+        }
+      ]
+    };
+
+    const bytes = buildFullXlsx(data, noCategories, {
+      preset: '7d',
+      range: { from: '2026-12-20', to: '2026-12-26' },
+      now: new Date('2026-12-26T12:00:00')
+    });
+
+    // ZIP magic bytes: PK\x03\x04
+    expect(Array.from(bytes.slice(0, 4))).toEqual([0x50, 0x4b, 0x03, 0x04]);
+
+    const files = readZipEntries(bytes);
+    expect(files.has('[Content_Types].xml')).toBe(true);
+    expect(files.has('xl/workbook.xml')).toBe(true);
+    expect(files.has('xl/styles.xml')).toBe(true);
+    expect(files.has('xl/sharedStrings.xml')).toBe(true);
+    expect(files.has('xl/worksheets/sheet1.xml')).toBe(true);
+    expect(files.has('xl/worksheets/sheet4.xml')).toBe(true);
+
+    const workbook = files.get('xl/workbook.xml')!;
+    expect(workbook).toContain('name="Økter"');
+    expect(workbook).toContain('name="Dagslogg"');
+    expect(workbook).toContain('name="Skader"');
+    expect(workbook).toContain('name="Sammendrag"');
+
+    const shared = files.get('xl/sharedStrings.xml')!;
+    expect(shared).toContain('Søvn (1-10)');
+    expect(shared).toContain('Næring (1-10)');
+    expect(shared).toContain('Lår');
+    expect(shared).toContain('lørdag');
+    expect(shared).toContain('Økt på lørdag – æøå ÆØÅ &amp; &lt;tag&gt;');
+    expect(shared).toContain('Sårhet i venstre lår');
+    expect(shared).toContain('Rolig hviledag før kamp');
+    expect(shared).not.toContain('secret-user-uuid');
+    expect(shared).not.toContain('@belast.app');
+  });
+
+  it('buildSimplifiedXlsx lager 1-arks Loggtabell med 1 rad per dag og Hvile på hviledag', () => {
+    const now = new Date('2026-12-26T12:00:00');
+    const data: V2Data = {
+      sessions: [
+        {
+          id: 's1',
+          date: '2026-12-26',
+          activity: 'kamp_akademi',
+          rpe: 8,
+          durationMin: 90,
+          updatedAt: '2026-12-26T12:00:00.000Z'
+        }
+      ],
+      injuries: [],
+      dailyEntries: [
+        {
+          id: 'd1',
+          date: '2026-12-25',
+          sleepScore: 8,
+          sleepHours: 9,
+          nutritionScore: 7,
+          restDay: true,
+          updatedAt: '2026-12-25T20:00:00.000Z'
+        }
+      ]
+    };
+
+    const bytes = buildSimplifiedXlsx(data, { from: '2026-12-20', to: '2026-12-26' }, now);
+    const files = readZipEntries(bytes);
+    expect(files.get('xl/workbook.xml')).toContain('name="Loggtabell"');
+    const sheet1 = files.get('xl/worksheets/sheet1.xml')!;
+    // 1 header + 7 days = 8 rows
+    expect((sheet1.match(/<row r="/g) ?? []).length).toBe(8);
+    const shared = files.get('xl/sharedStrings.xml')!;
+    expect(shared).toContain('Søvn (1-10)');
+    expect(shared).toContain('Næring (1-10)');
+    expect(shared).toContain('Hvile');
+    expect(shared).toContain('søn');
+  });
+
+  it('buildShareFilename og shareExport støtter full/forenklet .xlsx og JSON charset=utf-8', async () => {
+    const now = new Date('2026-12-26T12:00:00');
+    expect(
+      buildShareFilename('xlsx', '30d', { from: '2026-11-27', to: '2026-12-26' }, now, 'full')
+    ).toBe('belast-siste-30d-2026-12-26.xlsx');
+    expect(
+      buildShareFilename('xlsx', '30d', { from: '2026-11-27', to: '2026-12-26' }, now, 'simplified')
+    ).toBe('belast-forenklet-siste-30d-2026-12-26.xlsx');
+
+    const origShare = navigator.share;
+    const origCanShare = navigator.canShare;
+    try {
+      const share = vi.fn(async () => {});
+      const canShare = vi.fn(() => true);
+      Object.defineProperty(navigator, 'share', { value: share, configurable: true });
+      Object.defineProperty(navigator, 'canShare', { value: canShare, configurable: true });
+
+      const xlsxRes = await shareExport({
+        data: v2Data,
+        categories,
+        mode: 'simplified',
+        format: 'xlsx',
+        preset: '7d',
+        range: { from: '2026-12-20', to: '2026-12-26' },
+        now
+      });
+      expect(xlsxRes).toEqual({ outcome: 'shared', includedSummary: true });
+      const xlsxFile = ((share.mock.calls as unknown[][])[0][0] as ShareData).files![0];
+      expect(xlsxFile.name).toBe('belast-forenklet-siste-7d-2026-12-26.xlsx');
+      expect(xlsxFile.type).toBe(XLSX_MIME_TYPE);
+
+      const jsonRes = await shareExport({
+        data: v2Data,
+        categories,
+        mode: 'full',
+        format: 'json',
+        preset: 'all',
+        range: {},
+        now
+      });
+      expect(jsonRes).toEqual({ outcome: 'shared', includedSummary: true });
+      const jsonFile = ((share.mock.calls as unknown[][])[1][0] as ShareData).files![0];
+      expect(jsonFile.name).toBe('belast-2026-12-26.json');
+      expect(jsonFile.type).toBe('application/json;charset=utf-8');
+    } finally {
+      Object.defineProperty(navigator, 'share', { value: origShare, configurable: true });
+      Object.defineProperty(navigator, 'canShare', { value: origCanShare, configurable: true });
+    }
   });
 });

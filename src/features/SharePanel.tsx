@@ -11,9 +11,11 @@ import {
   isValidDateRange,
   resolveDateRange,
   shareExport,
+  type ExportMode,
   type ExportRangePreset,
   type ShareFormat
 } from '../lib/export';
+import { XLSX_MIME_TYPE } from '../lib/xlsx';
 import { Card, CardTitle } from '../components/ui';
 
 interface SharePanelProps {
@@ -30,7 +32,13 @@ const PRESETS: { id: ExportRangePreset; label: string }[] = [
   { id: 'custom', label: 'Egendefinert' }
 ];
 
+const MODES: { id: ExportMode; label: string }[] = [
+  { id: 'full', label: 'Full eksport' },
+  { id: 'simplified', label: 'Forenklet eksport' }
+];
+
 const FORMATS: { id: ShareFormat; label: string }[] = [
+  { id: 'xlsx', label: 'Excel (.xlsx)' },
   { id: 'csv', label: 'CSV (tabell)' },
   { id: 'json', label: 'JSON (rådata)' },
   { id: 'text', label: 'Kun tekst' }
@@ -40,9 +48,12 @@ export default function SharePanel({ data, categories, onFlash }: SharePanelProp
   const [preset, setPreset] = useState<ExportRangePreset>('30d');
   const [customFrom, setCustomFrom] = useState(() => toISODate(addDays(startOfDay(new Date()), -29)));
   const [customTo, setCustomTo] = useState(() => todayISO());
-  const [format, setFormat] = useState<ShareFormat>('csv');
+  const [mode, setMode] = useState<ExportMode>('full');
+  const [format, setFormat] = useState<ShareFormat>('xlsx');
   const [confirmPrivacy, setConfirmPrivacy] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const effectiveFormat: ShareFormat = mode === 'simplified' ? 'xlsx' : format;
 
   const range = useMemo(
     () => resolveDateRange(preset, { from: customFrom, to: customTo }),
@@ -67,13 +78,16 @@ export default function SharePanel({ data, categories, onFlash }: SharePanelProp
     [filtered, categories, range, preset, data]
   );
 
-  const supportsShare = useMemo(
-    () =>
-      format === 'text'
-        ? canUseWebShareText()
-        : canUseWebShareFiles(format === 'csv' ? 'text/csv' : 'application/json'),
-    [format]
-  );
+  const supportsShare = useMemo(() => {
+    if (effectiveFormat === 'text') return canUseWebShareText();
+    const mime =
+      effectiveFormat === 'xlsx'
+        ? XLSX_MIME_TYPE
+        : effectiveFormat === 'csv'
+          ? 'text/csv'
+          : 'application/json';
+    return canUseWebShareFiles(mime);
+  }, [effectiveFormat]);
 
   const changePreset = (next: ExportRangePreset) => {
     setPreset(next);
@@ -90,6 +104,11 @@ export default function SharePanel({ data, categories, onFlash }: SharePanelProp
     setConfirmPrivacy(false);
   };
 
+  const changeMode = (next: ExportMode) => {
+    setMode(next);
+    setConfirmPrivacy(false);
+  };
+
   const changeFormat = (next: ShareFormat) => {
     setFormat(next);
     setConfirmPrivacy(false);
@@ -103,7 +122,8 @@ export default function SharePanel({ data, categories, onFlash }: SharePanelProp
         data: filtered,
         fullData: data,
         categories,
-        format,
+        mode,
+        format: effectiveFormat,
         preset,
         range,
         forceDownload
@@ -138,17 +158,19 @@ export default function SharePanel({ data, categories, onFlash }: SharePanelProp
     }
   };
 
+  const formatUpper = effectiveFormat.toUpperCase();
+
   const primaryActionLabel = supportsShare
     ? '📤 Del via delingsmeny'
-    : format === 'text'
+    : effectiveFormat === 'text'
       ? '📋 Kopier sammendrag'
-      : `⬇️ Last ned ${format.toUpperCase()} for deling`;
+      : `⬇️ Last ned ${formatUpper} for deling`;
 
   const confirmActionLabel = supportsShare
     ? 'Bekreft og del'
-    : format === 'text'
+    : effectiveFormat === 'text'
       ? 'Bekreft og kopier'
-      : `Bekreft og last ned ${format.toUpperCase()}`;
+      : `Bekreft og last ned ${formatUpper}`;
 
   const chipClass = (active: boolean) =>
     active
@@ -220,21 +242,53 @@ export default function SharePanel({ data, categories, onFlash }: SharePanelProp
 
         <div>
           <p className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-app-text/60">
-            Format
+            Innhold
           </p>
           <div className="flex flex-wrap gap-2">
-            {FORMATS.map((f) => (
+            {MODES.map((m) => (
               <button
-                key={f.id}
+                key={m.id}
                 type="button"
-                onClick={() => changeFormat(f.id)}
-                className={chipClass(format === f.id)}
+                onClick={() => changeMode(m.id)}
+                className={chipClass(mode === m.id)}
               >
-                {f.label}
+                {m.label}
               </button>
             ))}
           </div>
         </div>
+
+        {mode === 'full' ? (
+          <div>
+            <p className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-app-text/60">
+              Format
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {FORMATS.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => changeFormat(f.id)}
+                  className={chipClass(format === f.id)}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            {format === 'xlsx' && (
+              <p className="mt-1.5 text-xs text-app-text/55">
+                Fire separate ark: <strong>Økter</strong>, <strong>Dagslogg</strong>,{' '}
+                <strong>Skader</strong> og <strong>Sammendrag</strong>. Støtter æ, ø, å riktig i
+                Google Sheets, Excel og Numbers.
+              </p>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs text-app-text/65">
+            Eksporterer samme daglige oversikt som «Loggtabell» (én rad per dag: dato, ukedag,
+            tid/hvile, RPE, sRPE, søvn, næring og smerte) i Excel-format (<strong>.xlsx</strong>).
+          </p>
+        )}
 
         <div className="rounded-xl border border-app-border/15 bg-app-surface-deep/70 p-3">
           <div className="flex flex-wrap items-baseline justify-between gap-1">
@@ -253,7 +307,7 @@ export default function SharePanel({ data, categories, onFlash }: SharePanelProp
 
         <p className="text-xs text-app-text/65">
           Deler kun treningsdata for valgt periode (økter, belastning, søvn, næring, smerte og
-          notater) — <strong>aldri navn, e-post eller kontoinformasjon</strong>.
+          eventuelle notater i full eksport) — <strong>aldri navn, e-post eller kontoinformasjon</strong>.
         </p>
 
         {!confirmPrivacy ? (
@@ -271,10 +325,11 @@ export default function SharePanel({ data, categories, onFlash }: SharePanelProp
               ⚠️ Personvernpåminnelse før deling
             </p>
             <p className="text-xs leading-relaxed text-app-text/75">
-              CSV-, JSON- og sammendragsdata inneholder person- og helseopplysninger
-              (treningsbelastning, søvn, næring, smerte/skader og egne notater). Ingen navn eller
-              kontoinformasjon legges til automatisk — sjekk likevel notatfeltene dine hvis du vil
-              dele anonymt. Del kun med mottakere du stoler på (f.eks. trener eller fysioterapeut).
+              Eksporterte data (Excel/.xlsx, CSV, JSON og sammendragstekst) inneholder person- og
+              helseopplysninger (treningsbelastning, søvn, næring, smerte/skader og egne notater i
+              full eksport). Ingen navn eller kontoinformasjon legges til automatisk — sjekk likevel
+              notatfeltene dine hvis du vil dele anonymt. Del kun med mottakere du stoler på
+              (f.eks. trener eller fysioterapeut).
             </p>
             <div className="space-y-2">
               <button
@@ -287,7 +342,7 @@ export default function SharePanel({ data, categories, onFlash }: SharePanelProp
               >
                 {confirmActionLabel}
               </button>
-              {supportsShare && format !== 'text' && (
+              {supportsShare && effectiveFormat !== 'text' && (
                 <button
                   type="button"
                   onClick={() => {
@@ -296,7 +351,7 @@ export default function SharePanel({ data, categories, onFlash }: SharePanelProp
                   disabled={busy}
                   className="btn-ghost w-full"
                 >
-                  ⬇️ Last ned {format.toUpperCase()}-fil i stedet
+                  ⬇️ Last ned {formatUpper}-fil i stedet
                 </button>
               )}
               <button

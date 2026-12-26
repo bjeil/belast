@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addDays, startOfDay } from 'date-fns';
 import { toISODate } from '../src/lib/dates';
-import { logTableRows } from '../src/lib/stats';
+import { logTableRows, logTableRowsForRange } from '../src/lib/stats';
 import type { V2Data } from '../src/lib/types';
 
 const NOW = new Date('2025-06-15T12:00:00'); // søndag
@@ -80,5 +80,27 @@ describe('logTableRows (v2)', () => {
       status: 'complete',
       logged: true
     });
+  });
+});
+
+describe('logTableRowsForRange', () => {
+  it('returnerer inkluderende datointervall nyeste først og tomt ved ugyldig intervall', () => {
+    const data: V2Data = {
+      sessions: [
+        { id: '1', date: '2025-06-10', activity: 'trening_hana', rpe: 6, durationMin: 60, updatedAt: '2025-06-10T18:00:00Z' }
+      ],
+      injuries: [],
+      dailyEntries: []
+    };
+    const rows = logTableRowsForRange(data, { from: '2025-06-10', to: '2025-06-15' }, NOW);
+    expect(rows).toHaveLength(6);
+    expect(rows[0].date).toBe('2025-06-15');
+    expect(rows[5].date).toBe('2025-06-10');
+    expect(rows[5].durationHours).toBe(1);
+
+    expect(logTableRowsForRange(data, { from: '2025-06-16', to: '2025-06-10' }, NOW)).toEqual([]);
+    expect(
+      logTableRowsForRange({ sessions: [], injuries: [], dailyEntries: [] }, {}, NOW)
+    ).toEqual([]);
   });
 });

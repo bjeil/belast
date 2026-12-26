@@ -641,21 +641,37 @@ export interface LogTableRow {
 }
 
 /**
- * Rader for loggtabellen: alle datoer de siste `days` dagene (inkl. i dag),
- * nyeste først. Dagsbelastning = sum av dagens økter (sRPE AU) og vektet RPE.
+ * Rader for loggtabellen for et valgfritt datointervall (inkluderende), nyeste først.
+ * Brukes både i Statistikk (siste 90 dager) og i «Forenklet eksport» (.xlsx).
  */
-export function logTableRows(
+export function logTableRowsForRange(
   data: V2Data,
-  days = 90,
+  range: { from?: string; to?: string },
   now: Date = new Date()
 ): LogTableRow[] {
   const { sessionsByDate, injuriesByDate, dailyByDate } = groupV2ByDate(data);
   const today = startOfDay(now);
   const todayStr = toISODate(today);
-  const rows: LogTableRow[] = [];
 
-  for (let i = 0; i < days; i++) {
-    const iso = toISODate(addDays(today, -i));
+  const endDate = range.to ? parseDay(range.to) : today;
+  let startDate: Date;
+  if (range.from) {
+    startDate = parseDay(range.from);
+  } else {
+    const allDates = [
+      ...sessionsByDate.keys(),
+      ...injuriesByDate.keys(),
+      ...dailyByDate.keys()
+    ].sort();
+    if (allDates.length === 0) return [];
+    startDate = parseDay(allDates[0]);
+  }
+
+  if (startDate > endDate) return [];
+
+  const rows: LogTableRow[] = [];
+  for (let cursor = endDate; cursor >= startDate; cursor = addDays(cursor, -1)) {
+    const iso = toISODate(cursor);
     const daySessions = sessionsByDate.get(iso) ?? [];
     const dayInjuries = injuriesByDate.get(iso) ?? [];
     const daily = dailyByDate.get(iso);
@@ -689,6 +705,26 @@ export function logTableRows(
     });
   }
   return rows;
+}
+
+/**
+ * Rader for loggtabellen: alle datoer de siste `days` dagene (inkl. i dag),
+ * nyeste først. Dagsbelastning = sum av dagens økter (sRPE AU) og vektet RPE.
+ */
+export function logTableRows(
+  data: V2Data,
+  days = 90,
+  now: Date = new Date()
+): LogTableRow[] {
+  const today = startOfDay(now);
+  return logTableRowsForRange(
+    data,
+    {
+      from: toISODate(addDays(today, -(days - 1))),
+      to: toISODate(today)
+    },
+    now
+  );
 }
 
 export { differenceInCalendarDays };
