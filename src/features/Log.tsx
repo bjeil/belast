@@ -35,7 +35,6 @@ import {
   getDayStatus,
   groupV2ByDate,
   isEffectiveRestDay,
-  requiresSleepHours,
   type DayStatus
 } from '../lib/completeness';
 import {
@@ -52,6 +51,7 @@ import { Card, CardTitle, Slider, loadLabel, painLabel } from '../components/ui'
 interface LogProps {
   onSaved: () => void;
   initialDate?: string;
+  refreshKey?: number;
 }
 
 const DURATION_PRESETS = [30, 60, 90, 120];
@@ -64,7 +64,7 @@ const STATUS_BADGE: Record<DayStatus, { label: string; cls: string }> = {
   future: { label: 'Fremtid', cls: 'bg-app-hover/10 text-app-text/50' }
 };
 
-export default function Log({ onSaved, initialDate }: LogProps) {
+export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
   const [selectedDate, setSelectedDate] = useState(() => initialDate ?? todayISO());
   const [month, setMonth] = useState(() =>
     startOfMonth(parseDay(initialDate ?? todayISO()))
@@ -106,7 +106,7 @@ export default function Log({ onSaved, initialDate }: LogProps) {
 
   useEffect(() => {
     void reload();
-  }, []);
+  }, [refreshKey]);
 
   useEffect(() => {
     if (initialDate) {
@@ -382,8 +382,6 @@ export default function Log({ onSaved, initialDate }: LogProps) {
   };
 
   const badge = STATUS_BADGE[dayStatus];
-  const needsHoursHint =
-    requiresSleepHours(selectedDate) && dayDaily?.sleepHours == null && selectedDate <= today;
 
   return (
     <div className="space-y-4">
@@ -444,7 +442,7 @@ export default function Log({ onSaved, initialDate }: LogProps) {
             <span className="h-2.5 w-2.5 rounded-full bg-cal-incomplete" /> Ufullstendig
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-cal-missing" /> Mangler (fra 16.11)
+            <span className="h-2.5 w-2.5 rounded-full bg-cal-missing" /> Mangler
           </span>
           <span className="flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full ring-2 ring-app-pain-soft" /> Skade
@@ -888,7 +886,7 @@ export default function Log({ onSaved, initialDate }: LogProps) {
           <div>
             <div className="mb-1.5 flex items-center justify-between">
               <p className="text-xs font-semibold uppercase tracking-wider text-app-text/60">
-                Søvnlengde (timer){needsHoursHint ? ' *' : ''}
+                Søvnlengde (timer)
               </p>
               <span className="font-display text-lg text-app-sleep">
                 {dailySleepHours != null ? `${dailySleepHours} t` : '–'}
@@ -913,11 +911,6 @@ export default function Log({ onSaved, initialDate }: LogProps) {
               </button>
               <span>12 t</span>
             </div>
-            {needsHoursHint && (
-              <p className="mt-1 text-[11px] text-amber-500 dark:text-amber-400">
-                * Påkrevd for fullført dag fra 26.12.26.
-              </p>
-            )}
           </div>
 
           <div>

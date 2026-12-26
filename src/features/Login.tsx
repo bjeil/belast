@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { login } from '../lib/auth';
 import { syncManager } from '../lib/sync';
 import { kvGet, kvSet } from '../lib/db';
+import { formatBuildTime } from '../lib/dates';
+import { BelastLogo } from '../components/BelastLogo';
 
 const CONSENT_KEY = 'belast:consent';
 
@@ -57,13 +59,10 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
 
   const logo = (
     <div className="mb-8 text-center">
-      <div className="mx-auto mb-4 flex h-20 w-20 items-center justify-center rounded-2xl bg-app-surface ring-4 ring-app-gold">
-        <span className="font-display text-3xl text-app-gold">V</span>
-      </div>
+      <BelastLogo className="mx-auto mb-4 h-20 w-20 shadow-md" />
       <h1 className="font-display text-2xl uppercase tracking-widest text-app-text">
         Belast
       </h1>
-      <p className="mt-2 text-sm text-app-gold">Viking FK · Power &amp; Love</p>
     </div>
   );
 
@@ -91,7 +90,7 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
                 type="checkbox"
                 checked={accepted}
                 onChange={(e) => setAccepted(e.target.checked)}
-                className="mt-1 h-4 w-4 accent-viking-gold"
+                className="mt-1 h-4 w-4 accent-brand-gold"
               />
               Jeg forstår og samtykker til at treningsdata lagres i skyen for synkronisering.
             </label>
@@ -151,7 +150,7 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
             Data lagres lokalt på enheten og synkroniseres til skyen.
           </p>
           <p className="text-center text-[10px] text-app-text/30">
-            Versjon {__BUILD_TIME__.slice(0, 10)}
+            Sist oppdatert {formatBuildTime(__BUILD_TIME__)}
           </p>
         </form>
       </div>

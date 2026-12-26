@@ -10,7 +10,7 @@ export default {
   theme: {
     extend: {
       colors: {
-        viking: {
+        brand: {
           blue: '#132436',
           'blue-light': '#1d3a54',
           'blue-deep': '#0c1826',

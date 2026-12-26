@@ -160,23 +160,22 @@ export function hasAnyDayData(date: string, data: V2Data): boolean {
 }
 
 /**
- * Returnerer dager som trenger handling fra «Hjem»-siden (nyeste først):
- * - I dag dersom status ikke er 'complete'
- * - De siste `lookbackDays` dagene (fra og med 2026-11-16) dersom status er 'incomplete' eller 'missing'
+ * Returnerer tidligere dager (ekskl. i dag) som trenger handling fra «Hjem»-siden (nyeste først):
+ * - De siste `lookbackDays` tidligere dagene (fra og med 2026-11-16) dersom status er 'incomplete' eller 'missing'
  */
 export function getIncompleteActionDays(
   data: V2Data,
   lookbackDays = 3,
   now: Date = new Date()
-): { date: string; status: 'incomplete' | 'missing' | 'empty' }[] {
+): { date: string; status: 'incomplete' | 'missing' }[] {
   const todayDate = startOfDay(now);
   const today = toISODate(todayDate);
   const { sessionsByDate, injuriesByDate, dailyByDate } = groupV2ByDate(data);
-  const out: { date: string; status: 'incomplete' | 'missing' | 'empty' }[] = [];
+  const out: { date: string; status: 'incomplete' | 'missing' }[] = [];
 
-  for (let i = 0; i < lookbackDays; i++) {
+  for (let i = 1; i <= lookbackDays; i++) {
     const iso = toISODate(addDays(todayDate, -i));
-    if (i > 0 && iso < MISSING_DAY_START_DATE) break;
+    if (iso < MISSING_DAY_START_DATE) break;
     const status = getDayStatus(
       iso,
       sessionsByDate.get(iso) ?? [],
@@ -184,9 +183,7 @@ export function getIncompleteActionDays(
       dailyByDate.get(iso),
       today
     );
-    if (i === 0 && status !== 'complete' && status !== 'future') {
-      out.push({ date: iso, status });
-    } else if (i > 0 && (status === 'incomplete' || status === 'missing')) {
+    if (status === 'incomplete' || status === 'missing') {
       out.push({ date: iso, status });
     }
   }

@@ -193,6 +193,61 @@ describe('computeReadiness (Goldilocks v2)', () => {
     expect(r.call).toBe('push');
     expect(r.acwr.zone).toBe('low');
   });
+
+  it('bruker de 7 foregående dagene før i dag når søvn/næring ikke er ført i dag', () => {
+    const data = v2({
+      dailyEntries: [
+        ...[1, 2, 3, 4, 5, 6, 7].map((off) =>
+          daily(iso(off), { sleepScore: 8, nutritionScore: 7 })
+        ),
+        daily(iso(8), { sleepScore: 1, nutritionScore: 1 }) // utenfor 7-dagersvinduet
+      ]
+    });
+    const r = computeReadiness(data, NOW);
+    expect(r.sleep.count).toBe(7);
+    expect(r.sleep.avg7d).toBeCloseTo(8);
+    expect(r.sleep.detail).toBe('7 dgr siste 7 d');
+    expect(r.nutrition.count).toBe(7);
+    expect(r.nutrition.avg7d).toBeCloseTo(7);
+    expect(r.nutrition.detail).toBe('7 dgr siste 7 d');
+  });
+
+  it('inkluderer i dag og dropper dag 7 når søvn/næring er ført i dag', () => {
+    const data = v2({
+      dailyEntries: [
+        daily(iso(0), { sleepScore: 9, nutritionScore: 10 }),
+        ...[1, 2, 3, 4, 5, 6].map((off) =>
+          daily(iso(off), { sleepScore: 9, nutritionScore: 10 })
+        ),
+        daily(iso(7), { sleepScore: 2, nutritionScore: 2 }) // skal ekskluderes
+      ]
+    });
+    const r = computeReadiness(data, NOW);
+    expect(r.sleep.count).toBe(7);
+    expect(r.sleep.avg7d).toBeCloseTo(9);
+    expect(r.nutrition.count).toBe(7);
+    expect(r.nutrition.avg7d).toBeCloseTo(10);
+  });
+
+  it('skifter vindu per verdi ved delvis logging i dag', () => {
+    const data = v2({
+      sessions: [session(iso(0), { rpe: 6, durationMin: 60 })],
+      dailyEntries: [
+        daily(iso(0), { sleepScore: 10 }), // kun søvn ført i dag, ikke næring
+        ...[1, 2, 3, 4, 5, 6].map((off) =>
+          daily(iso(off), { sleepScore: 10, nutritionScore: 8 })
+        ),
+        daily(iso(7), { sleepScore: 3, nutritionScore: 8 })
+      ]
+    });
+    const r = computeReadiness(data, NOW);
+    // Søvn bruker dag 0..6 (ekskluderer dag 7 med score 3)
+    expect(r.sleep.count).toBe(7);
+    expect(r.sleep.avg7d).toBeCloseTo(10);
+    // Næring bruker dag 1..7 (inkluderer dag 7 med score 8)
+    expect(r.nutrition.count).toBe(7);
+    expect(r.nutrition.avg7d).toBeCloseTo(8);
+  });
 });
 
 describe('hoursTrainedLast7Days, rpeByActivitySeries, painByBodyPart & dailyStats30Series', () => {

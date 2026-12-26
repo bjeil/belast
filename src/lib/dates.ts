@@ -116,3 +116,10 @@ export const WEEKDAY_LABELS_SHORT = ['man', 'tir', 'ons', 'tor', 'fre', 'lør', 
 export function weekdayIndex(iso: string): number {
   return (parseDay(iso).getDay() + 6) % 7;
 }
+
+/** Formaterer byggetidspunkt (ISO UTC) til lokal dato og klokkeslett (dd.MM.yyyy HH:mm). */
+export function formatBuildTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 16);
+  return format(d, 'dd.MM.yyyy HH:mm');
+}
