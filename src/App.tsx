@@ -8,6 +8,7 @@ import { isLoggedIn, logout, onAuthChange, getPlayerName } from './lib/auth';
 import { getSettings } from './lib/db';
 import { seedDefaultCategories } from './lib/categories';
 import { syncManager, type SyncState } from './lib/sync';
+import { BelastLogo } from './components/BelastLogo';
 
 type Tab = 'home' | 'log' | 'stats' | 'settings';
 
@@ -123,9 +124,7 @@ export default function App() {
       <header className="sticky top-0 z-20 border-b border-app-border/15 bg-app-bg/90 px-4 pb-3 pt-[calc(env(safe-area-inset-top)+12px)] backdrop-blur-md">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-app-surface ring-2 ring-app-gold">
-              <span className="font-display text-sm text-app-gold">V</span>
-            </div>
+            <BelastLogo className="h-9 w-9 shrink-0" />
             <div>
               <h1 className="font-display text-base tracking-wide text-app-text">
                 BELAST
@@ -152,7 +151,7 @@ export default function App() {
 
       <main className="px-4 pt-4">
         {tab === 'home' && <Home key={`h${refreshKey}`} onNavigate={navigate} playerName={playerName} />}
-        {tab === 'log' && <Log key={`l${refreshKey}`} onSaved={bump} initialDate={logDate} />}
+        {tab === 'log' && <Log onSaved={bump} initialDate={logDate} refreshKey={refreshKey} />}
         {tab === 'stats' && <Stats key={`s${refreshKey}`} />}
         {tab === 'settings' && (
           <Settings

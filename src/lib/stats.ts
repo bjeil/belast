@@ -221,16 +221,37 @@ function scoreRag(avg: number | null, greenMin: number, amberMin: number): RagSt
   return 'red';
 }
 
+function rollingDailyScores(
+  dailyEntries: V2Data['dailyEntries'],
+  field: 'sleepScore' | 'nutritionScore',
+  windowDaysCount: number,
+  now: Date
+): number[] {
+  const today = startOfDay(now);
+  const todayStr = toISODate(today);
+  const hasToday = dailyEntries.some((e) => e.date === todayStr && e[field] != null);
+  const endDay = hasToday ? today : addDays(today, -1);
+
+  const windowDates = new Set<string>();
+  for (let i = 0; i < windowDaysCount; i++) {
+    windowDates.add(toISODate(addDays(endDay, -i)));
+  }
+
+  return dailyEntries
+    .filter((e) => windowDates.has(e.date))
+    .map((e) => e[field])
+    .filter((v): v is number => v != null);
+}
+
 /**
  * Goldilocks beredskaps- og restitusjonsstatus (Hjem-toppstripe).
  * Leser søvn/næring fra `dailyEntries`, smerte fra `injuries` og ACWR fra `sessions`.
  */
 export function computeReadiness(data: V2Data, now: Date = new Date()): ReadinessSummary {
   const window = READINESS_CONFIG.rollingWindowDays as 7;
-  const recentDaily = entriesInWindow(data.dailyEntries, window, now) as V2Data['dailyEntries'];
   const recentInjuries = entriesInWindow(data.injuries, window, now) as InjuryEntry[];
 
-  const sleepVals = recentDaily.map((e) => e.sleepScore).filter((v): v is number => v != null);
+  const sleepVals = rollingDailyScores(data.dailyEntries, 'sleepScore', window, now);
   const sleepAvg =
     sleepVals.length > 0 ? sleepVals.reduce((s, v) => s + v, 0) / sleepVals.length : null;
   const sleepStatus = scoreRag(
@@ -239,7 +260,7 @@ export function computeReadiness(data: V2Data, now: Date = new Date()): Readines
     READINESS_CONFIG.sleep.amberMin
   );
 
-  const nutVals = recentDaily.map((e) => e.nutritionScore).filter((v): v is number => v != null);
+  const nutVals = rollingDailyScores(data.dailyEntries, 'nutritionScore', window, now);
   const nutAvg = nutVals.length > 0 ? nutVals.reduce((s, v) => s + v, 0) / nutVals.length : null;
   const nutStatus = scoreRag(
     nutAvg,

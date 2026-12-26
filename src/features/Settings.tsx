@@ -18,6 +18,7 @@ import {
   seedDefaultCategories
 } from '../lib/categories';
 import { exportBackup, exportCsv, parseBackup } from '../lib/export';
+import { formatBuildTime } from '../lib/dates';
 import { syncManager, type SyncState } from '../lib/sync';
 import { Card, CardTitle } from '../components/ui';
 import CategoriesEditor from './CategoriesEditor';
@@ -327,7 +328,7 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
       {msg && <p className="pb-2 text-center text-sm font-medium text-app-gold">{msg}</p>}
 
       <p className="pb-2 text-center text-[10px] text-app-text/30">
-        Belast · versjon {__BUILD_TIME__.slice(0, 10)}
+        Belast · sist oppdatert {formatBuildTime(__BUILD_TIME__)}
       </p>
     </div>
   );

@@ -15,7 +15,7 @@ export default defineConfig({
       manifest: {
         name: 'Belast',
         short_name: 'Belast',
-        description: 'Loggfør trening, belastning og smerter – Viking FK-tema',
+        description: 'Loggfør trening, belastning og smerter dag for dag',
         theme_color: '#132436',
         background_color: '#132436',
         display: 'standalone',

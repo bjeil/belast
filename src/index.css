@@ -8,14 +8,14 @@
  * variablene, og Tailwind-klassene (app-…, load-…, rest) følger automatisk.
  */
 :root {
-  --app-bg: 12 24 38;            /* viking-blue-deep #0c1826 */
-  --app-surface: 19 36 54;       /* viking-blue #132436 */
+  --app-bg: 12 24 38;            /* brand-blue-deep #0c1826 */
+  --app-surface: 19 36 54;       /* brand-blue #132436 */
   --app-surface-deep: 12 24 38;  /* samme som bg (inputs) */
-  --app-surface-2: 29 58 84;     /* viking-blue-light #1d3a54 */
+  --app-surface-2: 29 58 84;     /* brand-blue-light #1d3a54 */
   --app-text: 255 255 255;
   --app-border: 255 255 255;     /* brukes med /10, /15, /30 */
   --app-hover: 255 255 255;      /* brukes med /5, /10 */
-  --app-gold: 219 192 103;       /* viking-gold #DBC067 */
+  --app-gold: 219 192 103;       /* brand-gold #DBC067 */
   --app-pain-soft: 224 90 102;   /* #E05A66 */
   --app-pain-light: 255 179 186; /* #ffb3ba (varseltekst) */
   --app-sleep: 129 140 248;      /* indigo-400, søvn */
@@ -107,7 +107,7 @@
     @apply rounded-2xl bg-app-surface/90 border border-app-border/15 shadow-lg backdrop-blur-sm;
   }
   .btn-primary {
-    @apply inline-flex items-center justify-center rounded-xl bg-app-gold px-5 py-3 font-semibold text-viking-blue-deep
+    @apply inline-flex items-center justify-center rounded-xl bg-app-gold px-5 py-3 font-semibold text-brand-blue-deep
       transition-transform active:scale-95 hover:brightness-110 disabled:opacity-50 disabled:pointer-events-none;
   }
   .light .btn-primary {

@@ -93,13 +93,10 @@ export default function Home({
           </p>
           <div className="flex flex-wrap gap-2">
             {incompleteDays.map((d) => {
-              const isTodayItem = d.date === today;
               const cls =
                 d.status === 'missing'
                   ? 'border-cal-missing/60 bg-cal-missing text-white'
-                  : d.status === 'incomplete'
-                    ? 'border-cal-incomplete/60 bg-cal-incomplete text-[#0c1826]'
-                    : 'border-app-gold/50 bg-app-gold/15 text-app-gold';
+                  : 'border-cal-incomplete/60 bg-cal-incomplete text-[#0c1826]';
               return (
                 <button
                   key={d.date}
@@ -107,12 +104,8 @@ export default function Home({
                   onClick={() => onNavigate('log', d.date)}
                   className={`chip px-3 py-1 text-xs font-semibold ${cls}`}
                 >
-                  {isTodayItem ? 'I dag' : formatDayShort(d.date)}
-                  {d.status === 'incomplete'
-                    ? ' · ufullstendig'
-                    : d.status === 'missing'
-                      ? ' · mangler'
-                      : ''}
+                  {formatDayShort(d.date)}
+                  {d.status === 'incomplete' ? ' · ufullstendig' : ' · mangler'}
                 </button>
               );
             })}

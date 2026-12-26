@@ -1,7 +1,7 @@
 # Belast 🛡️⚽
 
-Loggfør treningshverdagen – laget i Viking FK-tema
-(mørk marineblå `#132436`, gull `#DBC067`, hvit, Viking-rød `#72121C` til varsler).
+Loggfør treningshverdagen
+(mørk marineblå `#132436`, gull `#DBC067`, hvit og rød `#72121C` til varsler).
 
 ## Hva appen gjør
 
@@ -48,7 +48,7 @@ Loggfør treningshverdagen – laget i Viking FK-tema
   RPE-trend og tabell per økttype, beredskapsstatus og smerte per kroppsdel
 
 **Utseende**
-- Mørkt tema (Viking FK) eller **lyst tema** – byttes under Innstillinger → Utseende
+- **Mørkt tema** eller **lyst tema** – byttes under Innstillinger → Utseende
 
 **Data, personvern og sky-sync**
 - Data lagres **lokalt** i nettleseren (IndexedDB) – appen fungerer offline

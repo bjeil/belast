@@ -82,7 +82,7 @@ describe('getDayStatus', () => {
 });
 
 describe('getIncompleteActionDays & getCompleteDates', () => {
-  it('returnerer ufullstendige/manglende dager siste N dager for Hjem-CTA', () => {
+  it('returnerer kun tidligere ufullstendige/manglende dager (ekskl. i dag) for Hjem-CTA', () => {
     const data: V2Data = {
       sessions: [makeSession('2026-12-24'), makeSession('2026-12-23')],
       injuries: [],
@@ -92,17 +92,25 @@ describe('getIncompleteActionDays & getCompleteDates', () => {
       ]
     };
     const now = new Date('2026-12-25T12:00:00');
-    const actions = getIncompleteActionDays(data, 4, now);
-    // 25.12 (empty), 23.12 (incomplete), 22.12 (missing) — 24.12 er complete og utelates
-    expect(actions).toEqual([
-      { date: '2026-12-25', status: 'empty' },
+    // 25.12 (i dag) utelates, 4 tidligere dager sjekkes: 24.12 (complete, utelates), 23.12 (incomplete), 22.12 og 21.12 (missing)
+    expect(getIncompleteActionDays(data, 4, now)).toEqual([
+      { date: '2026-12-23', status: 'incomplete' },
+      { date: '2026-12-22', status: 'missing' },
+      { date: '2026-12-21', status: 'missing' }
+    ]);
+    // Standardvindu er 3 tidligere dager (24.12, 23.12, 22.12)
+    expect(getIncompleteActionDays(data, undefined, now)).toEqual([
       { date: '2026-12-23', status: 'incomplete' },
       { date: '2026-12-22', status: 'missing' }
     ]);
-    // Standardvindu er 3 dager (i dag + 2 foregående dager: 25.12, 24.12, 23.12)
-    expect(getIncompleteActionDays(data, undefined, now)).toEqual([
-      { date: '2026-12-25', status: 'empty' },
-      { date: '2026-12-23', status: 'incomplete' }
+    // Også når i dag er delvis logget (incomplete), skal i dag fortsatt utelates
+    const withIncompleteToday: V2Data = {
+      ...data,
+      dailyEntries: [...data.dailyEntries, makeDaily('2026-12-25', { sleepScore: 7 })]
+    };
+    expect(getIncompleteActionDays(withIncompleteToday, 3, now)).toEqual([
+      { date: '2026-12-23', status: 'incomplete' },
+      { date: '2026-12-22', status: 'missing' }
     ]);
     expect(getCompleteDates(data, '2026-12-25')).toEqual(['2026-12-24']);
   });
