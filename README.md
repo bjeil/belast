@@ -58,8 +58,10 @@ Loggfør treningshverdagen
 - Første gangs samtykke til lagring av data vises ved første innlogging (GDPR)
 - Eksport og deling: **JSON-backup** (lokal gjenoppretting), **CSV** (Excel),
   **JSON-eksport av alle data fra skyen**, og **Del med trener / fysioterapeut**
-  (valgfritt tidsrom, sammendragstekst, CSV/JSON via telefonens delingsmeny med
-  nedlastingsfallback, kun treningsdata og personvernpåminnelse før deling)
+  (valgfritt tidsrom, **Full eksport** med Excel `.xlsx` i fire separate ark / CSV /
+  JSON / kun tekst, eller **Forenklet eksport** som eksporterer daglig Loggtabell i
+  `.xlsx`-format via telefonens delingsmeny med nedlastingsfallback, kun treningsdata
+  og personvernpåminnelse før deling)
 - Sletting: mulig å slette kun lokale data, eller **alle data både lokalt og i skyen**
 
 ## Innlogging
@@ -234,11 +236,12 @@ Appen er en **PWA**: åpne den i Safari (iOS) eller Chrome (Android) og velg
 3. Ved bytte av telefon: installer appen på nytt, logg inn, og bruk
    **"Importer backup (JSON)"** – eller la sky-synkroniseringen hente dataene automatisk
 4. **Del med trener / fysioterapeut**: velg tidsrom (7/30/90 dager, alle eller
-   egendefinert) og format (**CSV**, **JSON** eller **kun tekst**). Viser en
-   forhåndsvisning av sammendraget med nøkkeltall før deling via telefonens
-   delingsmeny (med nedlasting / kopiering som fallback). Deler kun treningsdata
-   (aldri navn, e-post eller kontoinformasjon) og ber om bekreftelse med
-   personvernpåminnelse før sending
+   egendefinert) og velg mellom **Full eksport** (standard: **Excel `.xlsx`** med
+   fire egne ark for *Økter*, *Dagslogg*, *Skader* og *Sammendrag*, eller **CSV**,
+   **JSON** / **kun tekst**) og **Forenklet eksport** (samme daglige oversikt som
+   *Loggtabell* i **`.xlsx`**-format, én rad per dag). Deler kun treningsdata
+   (aldri navn, e-post eller kontoinformasjon) via telefonens delingsmeny med
+   nedlastingsfallback og personvernpåminnelse før sending
 5. **CSV-eksport** gir en tabell du kan analysere videre (Excel, Numbers, Google Sheets)
 6. **"Eksporter alle data fra skyen (JSON)"** henter hele loggen fra Supabase
 

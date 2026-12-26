@@ -9,10 +9,21 @@ import {
   avgScore,
   computeAUACWR,
   formatDurationHM,
+  logTableRowsForRange,
   sessionLoadAU,
   weightedDayRpe,
   type AcwrZone
 } from './stats';
+import { buildXlsx, XLSX_MIME_TYPE, type XlsxCellValue } from './xlsx';
+
+const utf8Encoder = new TextEncoder();
+
+function encodeUtf8(text: string): Uint8Array<ArrayBuffer> {
+  const bytes = utf8Encoder.encode(text);
+  const copy = new Uint8Array(new ArrayBuffer(bytes.byteLength));
+  copy.set(bytes);
+  return copy;
+}
 
 export interface BackupFileV4 {
   format: 'belast-backup';
@@ -45,7 +56,9 @@ export function buildBackup(data: V2Data, categories: Category[] = []): BackupFi
 }
 
 export function downloadJson(data: unknown, filename: string): void {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const blob = new Blob([encodeUtf8(JSON.stringify(data, null, 2))], {
+    type: 'application/json;charset=utf-8'
+  });
   triggerDownload(blob, filename);
 }
 
@@ -200,12 +213,14 @@ export function buildCsv(data: V2Data, categories: Category[] = []): string {
     }
   }
 
-  return '﻿' + rows.join('\n');
+  return '\uFEFF' + rows.join('\r\n');
 }
 
 export function exportCsv(data: V2Data, categories: Category[] = []): void {
   const date = new Date().toISOString().slice(0, 10);
-  const blob = new Blob([buildCsv(data, categories)], { type: 'text/csv;charset=utf-8' });
+  const blob = new Blob([encodeUtf8(buildCsv(data, categories))], {
+    type: 'text/csv;charset=utf-8'
+  });
   triggerDownload(blob, `belast-${date}.csv`);
 }
 
@@ -221,11 +236,12 @@ function triggerDownload(blob: Blob, filename: string): void {
 }
 
 // ---------------------------------------------------------------------------
-// Deling med trener / fysioterapeut (tidsrom, sammendrag, sanert JSON, Share API)
+// Deling med trener / fysioterapeut (tidsrom, sammendrag, sanert JSON, Excel .xlsx, Share API)
 // ---------------------------------------------------------------------------
 
+export type ExportMode = 'full' | 'simplified';
 export type ExportRangePreset = '7d' | '30d' | '90d' | 'all' | 'custom';
-export type ShareFormat = 'csv' | 'json' | 'text';
+export type ShareFormat = 'xlsx' | 'csv' | 'json' | 'text';
 
 export interface DateRange {
   from?: string;
@@ -567,31 +583,159 @@ export function buildShareJson(
   };
 }
 
-export function buildShareFilename(
-  format: 'csv' | 'json',
-  preset: ExportRangePreset,
+/**
+ * Bygger komplett Excel-arbeidsbok (.xlsx) med fire separate ark:
+ * Økter, Dagslogg, Skader og Sammendrag — uten bruker-id, e-post eller synk-metadata.
+ */
+export function buildFullXlsx(
+  data: V2Data,
+  categories: Category[] = [],
+  options?: ShareOptions
+): Uint8Array<ArrayBuffer> {
+  const { sessionsByDate } = groupV2ByDate(data);
+
+  const sessionRows: XlsxCellValue[][] = [
+    ['Dato', 'Ukedag', 'Aktivitet', 'RPE (1-10)', 'Varighet (min)', 'sRPE (AU)', 'Kommentar'],
+    ...[...data.sessions]
+      .sort((a, b) => a.date.localeCompare(b.date) || a.updatedAt.localeCompare(b.updatedAt))
+      .map((s): XlsxCellValue[] => [
+        s.date,
+        formatDayLong(s.date).split(' ')[0],
+        activityLabel(categories, s.activity),
+        s.rpe,
+        s.durationMin != null ? s.durationMin : null,
+        s.durationMin && s.durationMin > 0 ? sessionLoadAU(s) : null,
+        s.note ?? ''
+      ])
+  ];
+
+  const dailyRows: XlsxCellValue[][] = [
+    ['Dato', 'Ukedag', 'Søvn (1-10)', 'Søvn (timer)', 'Næring (1-10)', 'Hviledag', 'Kommentar'],
+    ...[...data.dailyEntries]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((d): XlsxCellValue[] => [
+        d.date,
+        formatDayLong(d.date).split(' ')[0],
+        d.sleepScore ?? null,
+        d.sleepHours ?? null,
+        d.nutritionScore ?? null,
+        isEffectiveRestDay(sessionsByDate.get(d.date) ?? [], d) ? 'Ja' : '',
+        d.note ?? ''
+      ])
+  ];
+
+  const injuryRows: XlsxCellValue[][] = [
+    ['Dato', 'Ukedag', 'Kroppsdel', 'Smerte (1-10)', 'Kommentar'],
+    ...[...data.injuries]
+      .sort((a, b) => a.date.localeCompare(b.date) || a.updatedAt.localeCompare(b.updatedAt))
+      .map((inj): XlsxCellValue[] => [
+        inj.date,
+        formatDayLong(inj.date).split(' ')[0],
+        bodyPartLabel(categories, inj.bodyPart),
+        inj.pain,
+        inj.note ?? ''
+      ])
+  ];
+
+  const metrics = computeShareMetrics(data, categories, options);
+  const period = formatPeriodLabel(options?.range, options?.preset);
+  const summaryRows: XlsxCellValue[][] = [
+    ['Nøkkeltall', 'Verdi'],
+    ['Periode', period],
+    ['Loggførte dager', metrics.loggedDays],
+    ['Økter', metrics.sessionCount],
+    ['Total varighet (min)', metrics.totalDurationMin],
+    ['Hviledager', metrics.restDays],
+    ['Total belastning (AU)', metrics.totalLoadAU],
+    ['Vektet snitt-RPE', metrics.weightedAvgRpe],
+    ['ACWR', metrics.acwr.ratio !== null ? Math.round(metrics.acwr.ratio * 100) / 100 : null],
+    ['ACWR-sone', metrics.acwr.label],
+    [
+      'Snitt søvn (1-10)',
+      metrics.avgSleepScore !== null ? Math.round(metrics.avgSleepScore * 10) / 10 : null
+    ],
+    [
+      'Snitt søvn (timer)',
+      metrics.avgSleepHours !== null ? Math.round(metrics.avgSleepHours * 10) / 10 : null
+    ],
+    [
+      'Snitt næring (1-10)',
+      metrics.avgNutritionScore !== null ? Math.round(metrics.avgNutritionScore * 10) / 10 : null
+    ],
+    ['Skaderegistreringer', metrics.injuryCount],
+    ['Maks smerte (1-10)', metrics.maxPain > 0 ? metrics.maxPain : null]
+  ];
+
+  return buildXlsx([
+    { name: 'Økter', rows: sessionRows },
+    { name: 'Dagslogg', rows: dailyRows },
+    { name: 'Skader', rows: injuryRows },
+    { name: 'Sammendrag', rows: summaryRows }
+  ]);
+}
+
+/**
+ * Bygger forenklet Excel-arbeidsbok (.xlsx) med én dag per rad, tilsvarende
+ * «Loggtabell» på Statistikk-siden, for valgt datointervall.
+ */
+export function buildSimplifiedXlsx(
+  data: V2Data,
   range: DateRange,
   now: Date = new Date()
+): Uint8Array<ArrayBuffer> {
+  const rows = logTableRowsForRange(data, range, now);
+  const sheetRows: XlsxCellValue[][] = [
+    ['Dato', 'Dag', 'Tid (t)', 'RPE', 'sRPE (AU)', 'Søvn (1-10)', 'Søvn (timer)', 'Næring (1-10)', 'Smerte'],
+    ...rows.map((r): XlsxCellValue[] => [
+      r.date,
+      r.weekday,
+      r.restDay
+        ? 'Hvile'
+        : r.durationHours !== null
+          ? Math.round(r.durationHours * 10) / 10
+          : null,
+      r.weightedRpe,
+      r.loadAU,
+      r.sleepScore,
+      r.sleepHours,
+      r.nutritionScore,
+      r.pain > 0 ? r.pain : null
+    ])
+  ];
+
+  return buildXlsx([{ name: 'Loggtabell', rows: sheetRows }]);
+}
+
+export function buildShareFilename(
+  format: 'xlsx' | 'csv' | 'json',
+  preset: ExportRangePreset,
+  range: DateRange,
+  now: Date = new Date(),
+  mode: ExportMode = 'full'
 ): string {
   const today = todayISO(now);
-  const ext = format;
-  if (preset === 'all') return `belast-${today}.${ext}`;
+  const prefix = mode === 'simplified' ? 'belast-forenklet' : 'belast';
+  if (preset === 'all') return `${prefix}-${today}.${format}`;
   if (preset === '7d' || preset === '30d' || preset === '90d') {
-    return `belast-siste-${preset}-${today}.${ext}`;
+    return `${prefix}-siste-${preset}-${today}.${format}`;
   }
-  return `belast-${range.from ?? 'start'}-til-${range.to ?? today}.${ext}`;
+  return `${prefix}-${range.from ?? 'start'}-til-${range.to ?? today}.${format}`;
 }
 
 export function canUseWebShareText(): boolean {
   return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 }
 
-export function canUseWebShareFiles(mimeType = 'text/csv'): boolean {
+export function canUseWebShareFiles(mimeType = XLSX_MIME_TYPE): boolean {
   if (!canUseWebShareText() || typeof navigator.canShare !== 'function' || typeof File === 'undefined') {
     return false;
   }
   try {
-    const ext = mimeType.includes('json') ? 'json' : 'csv';
+    const ext = mimeType.includes('spreadsheetml')
+      ? 'xlsx'
+      : mimeType.includes('json')
+        ? 'json'
+        : 'csv';
     return navigator.canShare({
       files: [new File([''], `belast.${ext}`, { type: mimeType })]
     });
@@ -604,6 +748,7 @@ export async function shareExport(params: {
   data: V2Data;
   fullData?: V2Data;
   categories?: Category[];
+  mode?: ExportMode;
   format: ShareFormat;
   preset: ExportRangePreset;
   range: DateRange;
@@ -614,6 +759,7 @@ export async function shareExport(params: {
     data,
     fullData,
     categories = [],
+    mode = 'full',
     format,
     preset,
     range,
@@ -629,7 +775,7 @@ export async function shareExport(params: {
   });
   const title = 'Belast – treningsdata';
 
-  if (format === 'text') {
+  if (mode === 'full' && format === 'text') {
     if (!forceDownload && canUseWebShareText()) {
       try {
         await navigator.share({ title, text: summary });
@@ -648,17 +794,33 @@ export async function shareExport(params: {
     return { outcome: 'unsupported' };
   }
 
-  const content =
-    format === 'csv'
-      ? buildCsv(data, categories)
-      : JSON.stringify(
-          buildShareJson(data, categories, { range, preset, now, fullDataForAcwr: fullData }),
-          null,
-          2
-        );
-  const mimeType = format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json';
-  const filename = buildShareFilename(format, preset, range, now);
-  const blob = new Blob([content], { type: mimeType });
+  const fileFormat: 'xlsx' | 'csv' | 'json' =
+    mode === 'simplified' || format === 'text' ? 'xlsx' : format;
+  let bytes: Uint8Array<ArrayBuffer>;
+  let mimeType: string;
+
+  if (fileFormat === 'xlsx') {
+    bytes =
+      mode === 'simplified'
+        ? buildSimplifiedXlsx(data, range, now)
+        : buildFullXlsx(data, categories, { range, preset, now, fullDataForAcwr: fullData });
+    mimeType = XLSX_MIME_TYPE;
+  } else if (fileFormat === 'csv') {
+    bytes = encodeUtf8(buildCsv(data, categories));
+    mimeType = 'text/csv;charset=utf-8';
+  } else {
+    bytes = encodeUtf8(
+      JSON.stringify(
+        buildShareJson(data, categories, { range, preset, now, fullDataForAcwr: fullData }),
+        null,
+        2
+      )
+    );
+    mimeType = 'application/json;charset=utf-8';
+  }
+
+  const filename = buildShareFilename(fileFormat, preset, range, now, mode);
+  const blob = new Blob([bytes], { type: mimeType });
 
   if (
     !forceDownload &&
