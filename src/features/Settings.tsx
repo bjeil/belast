@@ -21,7 +21,9 @@ import { exportBackup, exportCsv, parseBackup } from '../lib/export';
 import { formatBuildTime } from '../lib/dates';
 import { syncManager, type SyncState } from '../lib/sync';
 import { Card, CardTitle } from '../components/ui';
+import type { Category, V2Data } from '../lib/types';
 import CategoriesEditor from './CategoriesEditor';
+import SharePanel from './SharePanel';
 
 interface SettingsProps {
   onThemeChanged: () => void;
@@ -30,8 +32,8 @@ interface SettingsProps {
 export default function Settings({ onThemeChanged }: SettingsProps) {
   const [msg, setMsg] = useState('');
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-  const [sessionCount, setSessionCount] = useState(0);
-  const [dailyCount, setDailyCount] = useState(0);
+  const [v2Data, setV2Data] = useState<V2Data>({ sessions: [], injuries: [], dailyEntries: [] });
+  const [categories, setCategories] = useState<Category[]>([]);
   const [confirmWipe, setConfirmWipe] = useState(false);
   const [confirmCloudWipe, setConfirmCloudWipe] = useState(false);
   const [conflicts, setConflicts] = useState<ConflictRow[]>([]);
@@ -39,12 +41,20 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const sessionCount = v2Data.sessions.length;
+  const dailyCount = v2Data.dailyEntries.length;
+
   const refresh = async () => {
-    const data = await getAllV2Data();
-    setSessionCount(data.sessions.length);
-    setDailyCount(data.dailyEntries.length);
-    setTheme((await getSettings()).theme);
-    setConflicts(await getConflicts());
+    const [data, cats, settings, conflictRows] = await Promise.all([
+      getAllV2Data(),
+      getAllCategories(),
+      getSettings(),
+      getConflicts()
+    ]);
+    setV2Data(data);
+    setCategories(cats);
+    setTheme(settings.theme);
+    setConflicts(conflictRows);
   };
 
   useEffect(() => {
@@ -243,6 +253,8 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
         </button>
       </Card>
 
+      <SharePanel data={v2Data} categories={categories} onFlash={flash} />
+
       <Card>
         <CardTitle>Data og sikkerhetskopi</CardTitle>
         <p className="mb-3 text-sm text-app-text/65">
@@ -271,6 +283,9 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
         </div>
         <p className="mt-3 text-xs text-app-text/50">
           Støtter v4-backups og eldre v1–v3-backups (splittes automatisk etter migreringsreglene).
+        </p>
+        <p className="mt-1.5 text-xs text-app-text/50">
+          Merk: CSV- og JSON-eksporter inneholder trenings- og helseopplysninger — oppbevar filene trygt og bruk «Del med trener / fysioterapeut» over for delt visning.
         </p>
       </Card>
 
