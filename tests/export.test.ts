@@ -1,13 +1,40 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Category, V2Data } from '../src/lib/types';
-import { buildBackup, buildCsv, parseBackup } from '../src/lib/export';
+import {
+  buildBackup,
+  buildCsv,
+  buildShareFilename,
+  buildShareJson,
+  buildShareSummary,
+  computeShareMetrics,
+  filterV2DataByRange,
+  isValidDateRange,
+  parseBackup,
+  resolveDateRange,
+  shareExport
+} from '../src/lib/export';
+import { usernameToEmail } from '../src/lib/supabase';
 
 const categories: Category[] = [
   {
+    id: 42,
+    userId: 'secret-user-uuid',
+    dirty: true,
     kind: 'activity',
     key: 'kamp_akademi',
     label: 'Kamp – akademi',
     sortOrder: 10,
+    active: true,
+    updatedAt: '2025-01-01T00:00:00.000Z'
+  },
+  {
+    id: 43,
+    userId: 'secret-user-uuid',
+    dirty: false,
+    kind: 'body_part',
+    key: 'kne',
+    label: 'Kne',
+    sortOrder: 20,
     active: true,
     updatedAt: '2025-01-01T00:00:00.000Z'
   }
@@ -102,5 +129,346 @@ describe('buildCsv (v2)', () => {
     expect(csv).toContain('"560"'); // 8 * 70
     expect(csv).toContain('"9"'); // sleepHours
     expect(csv).toContain('"Skade"');
+    expect(csv).not.toContain('secret-user-uuid');
+    expect(csv).not.toContain('@belast.app');
+  });
+
+  it('eksporterer kun datoer innenfor filtrert intervall', () => {
+    const multi: V2Data = {
+      sessions: [
+        { id: 'old', date: '2026-11-01', activity: 'kamp_akademi', rpe: 6, durationMin: 60, updatedAt: '2026-11-01T10:00:00.000Z' },
+        { id: 'mid', date: '2026-12-10', activity: 'kamp_akademi', rpe: 7, durationMin: 90, updatedAt: '2026-12-10T10:00:00.000Z' },
+        { id: 'new', date: '2026-12-26', activity: 'kamp_akademi', rpe: 8, durationMin: 70, updatedAt: '2026-12-26T10:00:00.000Z' }
+      ],
+      injuries: [],
+      dailyEntries: []
+    };
+    const filtered = filterV2DataByRange(multi, { from: '2026-12-01', to: '2026-12-20' });
+    const csv = buildCsv(filtered, categories);
+    expect(csv).toContain('"2026-12-10"');
+    expect(csv).not.toContain('"2026-11-01"');
+    expect(csv).not.toContain('"2026-12-26"');
+  });
+});
+
+describe('date range helpers', () => {
+  const now = new Date('2026-12-26T12:00:00');
+
+  it('løser 7d, 30d, 90d, all og custom riktig', () => {
+    expect(resolveDateRange('7d', {}, now)).toEqual({ from: '2026-12-20', to: '2026-12-26' });
+    expect(resolveDateRange('30d', {}, now)).toEqual({ from: '2026-11-27', to: '2026-12-26' });
+    expect(resolveDateRange('90d', {}, now)).toEqual({ from: '2026-09-28', to: '2026-12-26' });
+    expect(resolveDateRange('all', {}, now)).toEqual({});
+    expect(resolveDateRange('custom', { from: '2026-12-01', to: '2026-12-15' }, now)).toEqual({
+      from: '2026-12-01',
+      to: '2026-12-15'
+    });
+  });
+
+  it('validerer gyldig og omvendt datointervall', () => {
+    expect(isValidDateRange({})).toBe(true);
+    expect(isValidDateRange({ from: '2026-12-01', to: '2026-12-01' })).toBe(true);
+    expect(isValidDateRange({ from: '2026-12-01', to: '2026-12-26' })).toBe(true);
+    expect(isValidDateRange({ from: '2026-12-27', to: '2026-12-26' })).toBe(false);
+  });
+
+  it('filtrerer inkluderende og returnerer tomt ved ugyldig intervall', () => {
+    const data: V2Data = {
+      sessions: [
+        { id: 'a', date: '2026-12-01', activity: 'kamp_akademi', rpe: 5, durationMin: 60, updatedAt: '2026-12-01T10:00:00.000Z' },
+        { id: 'b', date: '2026-12-10', activity: 'kamp_akademi', rpe: 7, durationMin: 60, updatedAt: '2026-12-10T10:00:00.000Z' },
+        { id: 'c', date: '2026-12-20', activity: 'kamp_akademi', rpe: 8, durationMin: 60, updatedAt: '2026-12-20T10:00:00.000Z' }
+      ],
+      injuries: [
+        { id: 'i-in', date: '2026-12-10', bodyPart: 'kne', pain: 4, updatedAt: '2026-12-10T12:00:00.000Z' },
+        { id: 'i-out', date: '2026-12-25', bodyPart: 'kne', pain: 2, updatedAt: '2026-12-25T12:00:00.000Z' }
+      ],
+      dailyEntries: [
+        { id: 'd-in', date: '2026-12-01', restDay: false, sleepScore: 7, updatedAt: '2026-12-01T20:00:00.000Z' },
+        { id: 'd-out', date: '2026-11-30', restDay: true, sleepScore: 8, updatedAt: '2026-11-30T20:00:00.000Z' }
+      ]
+    };
+
+    const filtered = filterV2DataByRange(data, { from: '2026-12-01', to: '2026-12-10' });
+    expect(filtered.sessions.map((s) => s.id)).toEqual(['a', 'b']);
+    expect(filtered.injuries.map((i) => i.id)).toEqual(['i-in']);
+    expect(filtered.dailyEntries.map((d) => d.id)).toEqual(['d-in']);
+
+    const invalid = filterV2DataByRange(data, { from: '2026-12-20', to: '2026-12-01' });
+    expect(invalid).toEqual({ sessions: [], injuries: [], dailyEntries: [] });
+  });
+});
+
+describe('computeShareMetrics & buildShareSummary', () => {
+  const now = new Date('2026-12-26T12:00:00');
+
+  it('beregner nøkkeltall inkl. hviledager og ACWR fra fullDataForAcwr', () => {
+    const fullData: V2Data = {
+      sessions: [
+        // 4 foregående uker (dag 8–35 før 26. des) med 1000 AU totalt -> kronisk 250 AU/uke
+        { id: 'c1', date: '2026-12-01', activity: 'kamp_akademi', rpe: 5, durationMin: 100, updatedAt: '2026-12-01T10:00:00.000Z' },
+        { id: 'c2', date: '2026-12-10', activity: 'kamp_akademi', rpe: 5, durationMin: 100, updatedAt: '2026-12-10T10:00:00.000Z' },
+        // Siste 7 dager: 300 AU -> ACWR = 300 / 250 = 1.2
+        { id: 'a1', date: '2026-12-25', activity: 'kamp_akademi', rpe: 6, durationMin: 50, updatedAt: '2026-12-25T10:00:00.000Z' }
+      ],
+      injuries: [
+        { id: 'inj1', date: '2026-12-25', bodyPart: 'kne', pain: 4, updatedAt: '2026-12-25T12:00:00.000Z' },
+        { id: 'inj2', date: '2026-12-26', bodyPart: 'kne', pain: 6, updatedAt: '2026-12-26T12:00:00.000Z' }
+      ],
+      dailyEntries: [
+        { id: 'd1', date: '2026-12-24', sleepScore: 8, sleepHours: 8, nutritionScore: 7, restDay: true, updatedAt: '2026-12-24T20:00:00.000Z' },
+        { id: 'd2', date: '2026-12-25', sleepScore: 6, sleepHours: 7, nutritionScore: 9, restDay: false, updatedAt: '2026-12-25T20:00:00.000Z' }
+      ]
+    };
+
+    const range = resolveDateRange('7d', {}, now);
+    const filtered = filterV2DataByRange(fullData, range);
+    const metrics = computeShareMetrics(filtered, categories, {
+      range,
+      preset: '7d',
+      now,
+      fullDataForAcwr: fullData
+    });
+
+    expect(metrics.sessionCount).toBe(1);
+    expect(metrics.totalDurationMin).toBe(50);
+    expect(metrics.totalLoadAU).toBe(300);
+    expect(metrics.restDays).toBe(1);
+    expect(metrics.avgSleepScore).toBe(7);
+    expect(metrics.avgSleepHours).toBe(7.5);
+    expect(metrics.avgNutritionScore).toBe(8);
+    expect(metrics.injuryCount).toBe(2);
+    expect(metrics.maxPain).toBe(6);
+    expect(metrics.acwr.ratio).toBeCloseTo(1.2, 2);
+
+    const summary = buildShareSummary(filtered, categories, {
+      range,
+      preset: '7d',
+      now,
+      fullDataForAcwr: fullData
+    });
+    expect(summary).toContain('Belast – treningsoversikt (siste 7 dager:');
+    expect(summary).toContain('Økter: 1 (50 min) · Hviledager: 1');
+    expect(summary).toContain('Belastning: 300 AU · Snitt RPE: 6,0/10');
+    expect(summary).toContain('ACWR: 1,20 (Grønn sone (0,8–1,3))');
+    expect(summary).toContain('Søvn: 7,0/10 · 7,5 t i snitt');
+    expect(summary).toContain('Næring: 8,0/10');
+    expect(summary).toContain('Smerte/skade: 2 registreringer (maks 6/10) – Kne (2)');
+    expect(summary).not.toContain('secret-user-uuid');
+    expect(summary).not.toContain('@belast.app');
+  });
+
+  it('håndterer 0 skader og formaterer tusentall med vanlig mellomrom', () => {
+    const bigData: V2Data = {
+      sessions: [
+        { id: 's1', date: '2026-12-26', activity: 'kamp_akademi', rpe: 9, durationMin: 150, updatedAt: '2026-12-26T10:00:00.000Z' }
+      ],
+      injuries: [],
+      dailyEntries: []
+    };
+    const summary = buildShareSummary(bigData, categories, { preset: 'all', now });
+    expect(summary).toContain('Belastning: 1 350 AU');
+    expect(summary).toContain('Smerte/skade: Ingen registrert');
+  });
+
+  it('gir tydelig melding når det ikke finnes data i valgt tidsrom', () => {
+    const empty: V2Data = { sessions: [], injuries: [], dailyEntries: [] };
+    const summary = buildShareSummary(empty, categories, {
+      preset: 'custom',
+      range: { from: '2026-12-01', to: '2026-12-05' },
+      now
+    });
+    expect(summary).toContain('Ingen registreringer i valgt tidsrom.');
+  });
+});
+
+describe('buildShareJson & buildShareFilename', () => {
+  const now = new Date('2026-12-26T12:00:00');
+
+  it('bygger sanert belast-share v1 uten userId, id eller dirty', () => {
+    const json = buildShareJson(v2Data, categories, {
+      preset: '30d',
+      range: { from: '2026-11-27', to: '2026-12-26' },
+      now
+    });
+    expect(json.format).toBe('belast-share');
+    expect(json.version).toBe(1);
+    expect(json.categories[0]).toEqual({
+      kind: 'activity',
+      key: 'kamp_akademi',
+      label: 'Kamp – akademi',
+      active: true
+    });
+    const raw = JSON.stringify(json);
+    expect(raw).not.toContain('secret-user-uuid');
+    expect(raw).not.toContain('"dirty"');
+    expect(raw).not.toContain('"userId"');
+    expect(json.sessions[0].activityLabel).toBe('Kamp – akademi');
+    expect(json.sessions[0].loadAU).toBe(560);
+    expect(json.injuries[0].bodyPartLabel).toBe('Kne');
+    expect(json.summary).toContain('Belast – treningsoversikt');
+  });
+
+  it('genererer riktige filnavn for all, 30d og custom', () => {
+    expect(buildShareFilename('csv', 'all', {}, now)).toBe('belast-2026-12-26.csv');
+    expect(buildShareFilename('json', '30d', { from: '2026-11-27', to: '2026-12-26' }, now)).toBe(
+      'belast-siste-30d-2026-12-26.json'
+    );
+    expect(buildShareFilename('csv', 'custom', { from: '2026-12-01', to: '2026-12-15' }, now)).toBe(
+      'belast-2026-12-01-til-2026-12-15.csv'
+    );
+  });
+});
+
+describe('shareExport', () => {
+  const originalShare = navigator.share;
+  const originalCanShare = navigator.canShare;
+  const originalClipboard = navigator.clipboard;
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  const originalAnchorClick = HTMLAnchorElement.prototype.click;
+
+  afterEach(() => {
+    Object.defineProperty(navigator, 'share', { value: originalShare, configurable: true });
+    Object.defineProperty(navigator, 'canShare', { value: originalCanShare, configurable: true });
+    Object.defineProperty(navigator, 'clipboard', { value: originalClipboard, configurable: true });
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+    HTMLAnchorElement.prototype.click = originalAnchorClick;
+    vi.restoreAllMocks();
+  });
+
+  const setupDownloadMocks = () => {
+    const createUrl = vi.fn(() => 'blob:mock-url');
+    const revokeUrl = vi.fn();
+    const click = vi.fn();
+    URL.createObjectURL = createUrl;
+    URL.revokeObjectURL = revokeUrl;
+    HTMLAnchorElement.prototype.click = click;
+    return { createUrl, revokeUrl, click };
+  };
+
+  it('deler fil + tittel + sammendrag når canShare tillater det', async () => {
+    const share = vi.fn(async () => {});
+    const canShare = vi.fn(() => true);
+    Object.defineProperty(navigator, 'share', { value: share, configurable: true });
+    Object.defineProperty(navigator, 'canShare', { value: canShare, configurable: true });
+    const { click } = setupDownloadMocks();
+
+    const res = await shareExport({
+      data: v2Data,
+      categories,
+      format: 'csv',
+      preset: '30d',
+      range: { from: '2026-11-27', to: '2026-12-26' }
+    });
+
+    expect(res).toEqual({ outcome: 'shared', includedSummary: true });
+    expect(share).toHaveBeenCalledTimes(1);
+    const payload = (share.mock.calls as unknown[][])[0][0] as ShareData;
+    expect(payload.title).toBe('Belast – treningsdata');
+    expect(payload.text).toContain('Belast – treningsoversikt');
+    expect(payload.files).toHaveLength(1);
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it('faller tilbake til kun fil + tittel når canShare avviser files + text', async () => {
+    const share = vi.fn(async () => {});
+    const canShare = vi.fn((data?: ShareData) => !data?.text);
+    Object.defineProperty(navigator, 'share', { value: share, configurable: true });
+    Object.defineProperty(navigator, 'canShare', { value: canShare, configurable: true });
+    setupDownloadMocks();
+
+    const res = await shareExport({
+      data: v2Data,
+      categories,
+      format: 'json',
+      preset: '30d',
+      range: { from: '2026-11-27', to: '2026-12-26' }
+    });
+
+    expect(res).toEqual({ outcome: 'shared', includedSummary: false });
+    const payload = (share.mock.calls as unknown[][])[0][0] as ShareData;
+    expect(payload.text).toBeUndefined();
+    expect(payload.files).toHaveLength(1);
+  });
+
+  it('returnerer cancelled ved AbortError uten nedlasting', async () => {
+    const abortErr = Object.assign(new Error('Cancelled'), { name: 'AbortError' });
+    const share = vi.fn(async () => {
+      throw abortErr;
+    });
+    const canShare = vi.fn(() => true);
+    Object.defineProperty(navigator, 'share', { value: share, configurable: true });
+    Object.defineProperty(navigator, 'canShare', { value: canShare, configurable: true });
+    const { click } = setupDownloadMocks();
+
+    const res = await shareExport({
+      data: v2Data,
+      categories,
+      format: 'csv',
+      preset: 'all',
+      range: {}
+    });
+
+    expect(res).toEqual({ outcome: 'cancelled' });
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it('faller tilbake til nedlasting når navigator.share mangler', async () => {
+    Object.defineProperty(navigator, 'share', { value: undefined, configurable: true });
+    Object.defineProperty(navigator, 'canShare', { value: undefined, configurable: true });
+    const { createUrl, revokeUrl, click } = setupDownloadMocks();
+
+    const res = await shareExport({
+      data: v2Data,
+      categories,
+      format: 'csv',
+      preset: 'all',
+      range: {}
+    });
+
+    expect(res).toEqual({ outcome: 'downloaded', fallback: false });
+    expect(createUrl).toHaveBeenCalledTimes(1);
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(revokeUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it('deler tekst via navigator.share eller kopierer til utklippstavle som fallback', async () => {
+    const share = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'share', { value: share, configurable: true });
+
+    const shared = await shareExport({
+      data: v2Data,
+      categories,
+      format: 'text',
+      preset: 'all',
+      range: {}
+    });
+    expect(shared).toEqual({ outcome: 'shared', includedSummary: true });
+    expect(share).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(navigator, 'share', { value: undefined, configurable: true });
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true
+    });
+
+    const copied = await shareExport({
+      data: v2Data,
+      categories,
+      format: 'text',
+      preset: 'all',
+      range: {}
+    });
+    expect(copied).toEqual({ outcome: 'copied', includedSummary: true });
+    expect(writeText).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('usernameToEmail', () => {
+  it('trimmer, gjør små bokstaver og legger til @belast.app', () => {
+    expect(usernameToEmail('  MyUser ')).toBe('myuser@belast.app');
   });
 });

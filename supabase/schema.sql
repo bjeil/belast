@@ -512,8 +512,8 @@ create index if not exists daily_entries_history_user_date_idx
 --   1. Gå til Authentication → Providers → Email
 --   2. FJERN haken for "Confirm email" (kritisk for første innlogging)
 --   3. Authentication → Users → Add user:
---        Email: cbl@belast.app
---        Password: Fotball33
+--        Email: <brukernavn>@belast.app
+--        Password: <velg et sterkt passord>
 --        Auto Confirm User: ✅ (hak av)
 --   4. (Valgfritt) Sett visningsnavn i brukerens metadata:
 --        user_metadata: { "player_name": "Ola" }

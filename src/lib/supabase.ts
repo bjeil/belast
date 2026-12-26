@@ -21,10 +21,7 @@ export const supabase: SupabaseClient<any, 'belast', 'belast'> = createClient(SU
   }
 });
 
-/** Intern e-post som brukes bak brukernavnet "cbl" (må aldri vises i UI). */
-export const INTERNAL_EMAIL = 'cbl@belast.app';
-export const AUTH_USERNAME = 'cbl';
-
+/** Konverterer brukernavn til intern e-postadresse brukt i Supabase Auth (vises aldri i UI). */
 export function usernameToEmail(username: string): string {
-  return username.trim().toLowerCase() === AUTH_USERNAME ? INTERNAL_EMAIL : `${username.trim().toLowerCase()}@belast.app`;
+  return `${username.trim().toLowerCase()}@belast.app`;
 }

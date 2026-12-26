@@ -56,17 +56,17 @@ Loggfør treningshverdagen
   ser og oppdaterer samme logg
 - Innlogging via Supabase Auth med delt brukernavn/passord (se under)
 - Første gangs samtykke til lagring av data vises ved første innlogging (GDPR)
-- Eksport: **JSON-backup** (lokal gjenoppretting), **CSV** (Excel / deling) og
-  **JSON-eksport av alle data fra skyen**
+- Eksport og deling: **JSON-backup** (lokal gjenoppretting), **CSV** (Excel),
+  **JSON-eksport av alle data fra skyen**, og **Del med trener / fysioterapeut**
+  (valgfritt tidsrom, sammendragstekst, CSV/JSON via telefonens delingsmeny med
+  nedlastingsfallback, kun treningsdata og personvernpåminnelse før deling)
 - Sletting: mulig å slette kun lokale data, eller **alle data både lokalt og i skyen**
 
 ## Innlogging
 
-- Brukernavn: `cbl`
-- Passord: `Fotball33`
-
-Innloggingen går via Supabase Auth. Internt mappes brukernavnet `cbl` til
-e-posten `cbl@belast.app` (se `src/lib/supabase.ts`). For å endre passord: gå til
+Innloggingen går via Supabase Auth med delt brukernavn og passord (oppbevares
+utenfor repoet). Internt mappes `<brukernavn>` til e-posten
+`<brukernavn>@belast.app` (se `src/lib/supabase.ts`). For å endre passord: gå til
 Supabase Dashboard → Authentication → Users, eller bruk "glemt passord"-flyten
 (når e-postbekreftelse er av).
 
@@ -82,8 +82,8 @@ Navnet vises i toppmenyen og på hjem-siden.
 3. Gå til **Project Settings → API → "Exposed schemas"** og legg til `belast`
 4. Gå til **Authentication → Providers → Email** og **fjern haken for "Confirm email"**
 5. Gå til **Authentication → Users → Add user**:
-   - Email: `cbl@belast.app`
-   - Password: `Fotball33`
+   - Email: `<brukernavn>@belast.app`
+   - Password: `<velg et sterkt passord>`
    - Kryss av for **"Auto Confirm User"**
 6. Sett følgende i `src/lib/supabase.ts` (eller som miljøvariabler
    `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`):
@@ -233,9 +233,14 @@ Appen er en **PWA**: åpne den i Safari (iOS) eller Chrome (Android) og velg
 2. Trykk **"Last ned backup (JSON)"** jevnlig – filen inneholder alle lokale dager
 3. Ved bytte av telefon: installer appen på nytt, logg inn, og bruk
    **"Importer backup (JSON)"** – eller la sky-synkroniseringen hente dataene automatisk
-4. **CSV-eksport** gir en tabell du kan dele med andre eller analysere videre
-   (Excel, Numbers, Google Sheets)
-5. **"Eksporter alle data fra skyen (JSON)"** henter hele loggen fra Supabase
+4. **Del med trener / fysioterapeut**: velg tidsrom (7/30/90 dager, alle eller
+   egendefinert) og format (**CSV**, **JSON** eller **kun tekst**). Viser en
+   forhåndsvisning av sammendraget med nøkkeltall før deling via telefonens
+   delingsmeny (med nedlasting / kopiering som fallback). Deler kun treningsdata
+   (aldri navn, e-post eller kontoinformasjon) og ber om bekreftelse med
+   personvernpåminnelse før sending
+5. **CSV-eksport** gir en tabell du kan analysere videre (Excel, Numbers, Google Sheets)
+6. **"Eksporter alle data fra skyen (JSON)"** henter hele loggen fra Supabase
 
 ## Feilsøking
 

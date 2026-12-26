@@ -1,9 +1,9 @@
 import { supabase, usernameToEmail } from './supabase';
 
 /**
- * Innlogging via Supabase Auth. Brukernavnet "cbl" oversettes til en intern
- * e-post — brukeren ser aldri e-postadressen. Økten lagres av Supabase
- * (localStorage) og overlever lukking av appen.
+ * Innlogging via Supabase Auth. Brukernavnet (`<brukernavn>`) oversettes til en intern
+ * e-post (`<brukernavn>@belast.app`) — brukeren ser aldri e-postadressen. Økten lagres
+ * av Supabase (localStorage) og overlever lukking av appen.
  */
 
 export async function login(username: string, password: string): Promise<boolean> {
