@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Category, V2Data } from '../lib/types';
-import { getAllV2Data } from '../lib/db';
+import { getAllV2Data, getSettings } from '../lib/db';
 import { getAllCategories } from '../lib/categories';
 import { computeReadiness, weeklyLoadACWRSeries } from '../lib/stats';
 import {
+  deriveMissingStartDate,
   getCompleteDates,
   getDayStatus,
   getIncompleteActionDays,
@@ -17,26 +18,37 @@ type Tab = 'home' | 'log' | 'stats' | 'settings';
 
 export default function Home({
   onNavigate,
-  playerName
+  playerName,
+  refreshKey = 0
 }: {
   onNavigate: (t: Tab, date?: string) => void;
   playerName: string;
+  refreshKey?: number;
 }) {
   const [data, setData] = useState<V2Data>({ sessions: [], injuries: [], dailyEntries: [] });
   const [categories, setCategories] = useState<Category[]>([]);
+  const [missingOverride, setMissingOverride] = useState<string | undefined>(undefined);
 
   useEffect(() => {
-    Promise.all([getAllV2Data(), getAllCategories()]).then(([d, c]) => {
+    Promise.all([getAllV2Data(), getAllCategories(), getSettings()]).then(([d, c, s]) => {
       setData(d);
       setCategories(c);
+      setMissingOverride(s.missingDayStartDate);
     });
-  }, []);
+  }, [refreshKey]);
 
   const today = todayISO();
+  const missingStartDate = useMemo(
+    () => deriveMissingStartDate(data, missingOverride),
+    [data, missingOverride]
+  );
   const readiness = useMemo(() => computeReadiness(data), [data]);
   const weeklyAcwr = useMemo(() => weeklyLoadACWRSeries(data.sessions, 8), [data.sessions]);
   const completeDates = useMemo(() => getCompleteDates(data, today), [data, today]);
-  const incompleteDays = useMemo(() => getIncompleteActionDays(data, 3), [data]);
+  const incompleteDays = useMemo(
+    () => getIncompleteActionDays(data, 3, new Date(), missingStartDate),
+    [data, missingStartDate]
+  );
 
   const { sessionsByDate, injuriesByDate, dailyByDate } = useMemo(
     () => groupV2ByDate(data),
@@ -47,7 +59,8 @@ export default function Home({
     sessionsByDate.get(today) ?? [],
     injuriesByDate.get(today) ?? [],
     dailyByDate.get(today),
-    today
+    today,
+    missingStartDate
   );
   const todayInjuries = injuriesByDate.get(today) ?? [];
   const hasAnyData =
@@ -120,7 +133,11 @@ export default function Home({
       ) : (
         <>
           <ReadinessStrip readiness={readiness} />
-          <WeeklyLoadACWRChart data={weeklyAcwr} title="Ukentlig belastning og ACWR (8 uker)" />
+          <WeeklyLoadACWRChart
+            data={weeklyAcwr}
+            title="Ukentlig belastning og ACWR (8 uker)"
+            rollingAcwr={readiness.acwr.ratio}
+          />
           <RpeByTypeChart sessions={data.sessions} categories={categories} days={60} />
 
           <button onClick={() => onNavigate('stats')} className="btn-ghost w-full">

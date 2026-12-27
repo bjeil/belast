@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { login } from '../lib/auth';
-import { syncManager } from '../lib/sync';
 import { kvGet, kvSet } from '../lib/db';
 import { formatBuildTime } from '../lib/dates';
 import { BelastLogo } from '../components/BelastLogo';
@@ -35,18 +34,6 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
     setError('');
     const ok = await login(username, password);
     if (ok) {
-      // Første gang på denne enheten: last ned fra skyen
-      if (!navigator.onLine) {
-        // Offline — lokal data brukes, synk skjer når nettet er tilbake
-      } else {
-        try {
-          await syncManager.fullDownload();
-        } catch {
-          // Ignorer — vanlig synk vil hente data
-        }
-      }
-      await syncManager.init();
-      void syncManager.sync();
       onSuccess();
     } else {
       setError('Feil brukernavn eller passord.');

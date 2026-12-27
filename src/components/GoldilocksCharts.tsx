@@ -3,6 +3,7 @@ import {
   Area,
   Bar,
   CartesianGrid,
+  Cell,
   ComposedChart,
   Line,
   LineChart,
@@ -21,8 +22,9 @@ import {
   type ReadinessSummary,
   type WeeklyLoadACWRPoint
 } from '../lib/stats';
+import { READINESS_CONFIG } from '../lib/readinessConfig';
 import { formatDayShort } from '../lib/dates';
-import { chartTheme, chartTooltipStyle } from '../lib/theme';
+import { chartTooltipStyle, useChartTheme } from '../lib/theme';
 import { Card, CardTitle } from './ui';
 
 function ragDotClass(status: RagStatus): string {
@@ -72,6 +74,8 @@ function ragTextClass(status: RagStatus): string {
 
 /** A. Beredskap og restitusjon – kompakt RAG-stripe + Nivå 1 / Nivå 2-anbefaling. */
 export function ReadinessStrip({ readiness }: { readiness: ReadinessSummary }) {
+  const [showGuide, setShowGuide] = useState(false);
+
   const bannerStyle =
     readiness.call === 'recover'
       ? 'border-app-pain-soft/50 bg-app-pain-soft/15'
@@ -113,6 +117,13 @@ export function ReadinessStrip({ readiness }: { readiness: ReadinessSummary }) {
         <p className="mt-1 text-xs leading-relaxed text-app-text/80">
           {readiness.advice}
         </p>
+        {readiness.reasons.length > 0 && (
+          <ul className="mt-2 list-disc space-y-0.5 pl-4 text-[11px] font-medium text-app-text/85">
+            {readiness.reasons.map((reason) => (
+              <li key={reason}>{reason}</li>
+            ))}
+          </ul>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -125,7 +136,10 @@ export function ReadinessStrip({ readiness }: { readiness: ReadinessSummary }) {
               <span className="text-[10px] font-semibold uppercase tracking-wider text-app-text/60">
                 {title}
               </span>
-              <span className={`h-2.5 w-2.5 rounded-full ${ragDotClass(flag.status)}`} />
+              <span
+                className={`h-2.5 w-2.5 rounded-full ${ragDotClass(flag.status)}`}
+                aria-hidden="true"
+              />
             </div>
             <p className={`mt-0.5 font-display text-base leading-tight ${ragTextClass(flag.status)}`}>
               {flag.valueLabel}
@@ -136,6 +150,42 @@ export function ReadinessStrip({ readiness }: { readiness: ReadinessSummary }) {
           </div>
         ))}
       </div>
+
+      <div className="no-print">
+        <button
+          type="button"
+          onClick={() => setShowGuide((v) => !v)}
+          aria-expanded={showGuide}
+          className="text-[11px] font-medium text-app-text/60 underline decoration-dotted underline-offset-2 hover:text-app-gold"
+        >
+          {showGuide ? 'Skjul forklaring' : 'Hvordan beregnes dette?'}
+        </button>
+        {showGuide && (
+          <div className="mt-2 space-y-1.5 rounded-xl border border-app-border/15 bg-app-surface-deep/60 p-3 text-[11px] leading-relaxed text-app-text/75">
+            <p>
+              <strong>Søvn (7 d snitt):</strong> Grønn ≥ {READINESS_CONFIG.sleep.greenMin}/10 og ≥{' '}
+              {READINESS_CONFIG.sleepHours.greenMin} t. Gul {READINESS_CONFIG.sleep.amberMin}–6,9 eller{' '}
+              {READINESS_CONFIG.sleepHours.amberMin}–7,9 t. Rød &lt; {READINESS_CONFIG.sleep.amberMin}/10 eller &lt;{' '}
+              {READINESS_CONFIG.sleepHours.amberMin} t.
+            </p>
+            <p>
+              <strong>Næring (7 d snitt):</strong> Grønn ≥ {READINESS_CONFIG.nutrition.greenMin}/10 ·
+              Gul {READINESS_CONFIG.nutrition.amberMin}–6,9 · Rød &lt; {READINESS_CONFIG.nutrition.amberMin}.
+            </p>
+            <p>
+              <strong>Smerte (siste 7 d):</strong> Gul ved 1–{READINESS_CONFIG.pain.redMin - 1}/10.
+              Nivå 2 utløses ved ≥ {READINESS_CONFIG.pain.level2Min}/10 eller smerte på ≥ 2 dager.
+              Rød ved ≥ {READINESS_CONFIG.pain.redMin}/10.
+            </p>
+            <p>
+              <strong>ACWR (rullerende 7 d vs 28 d):</strong> Grønn {READINESS_CONFIG.acwr.lowMax}–
+              {READINESS_CONFIG.acwr.sweetMax} · Gul &gt; {READINESS_CONFIG.acwr.sweetMax}–
+              {READINESS_CONFIG.acwr.redMin} · Rød ≥ {READINESS_CONFIG.acwr.redMin}. Krever minst{' '}
+              {READINESS_CONFIG.acwr.minHistoryDays} dagers historikk.
+            </p>
+          </div>
+        )}
+      </div>
     </Card>
   );
 }
@@ -143,12 +193,15 @@ export function ReadinessStrip({ readiness }: { readiness: ReadinessSummary }) {
 /** B. Ukentlig belastning (sRPE AU) mot 4-ukers kronisk snitt med skyggelagte ACWR-bånd. */
 export function WeeklyLoadACWRChart({
   data,
-  title = 'Ukentlig belastning og ACWR'
+  title = 'Ukentlig belastning og ACWR',
+  rollingAcwr
 }: {
   data: WeeklyLoadACWRPoint[];
   title?: string;
+  /** Hvis oppgitt vises rullerende 7d/28d ACWR i overskriften for konsistens med Beredskap. */
+  rollingAcwr?: number | null;
 }) {
-  const ct = useMemo(() => chartTheme(), []);
+  const ct = useChartTheme();
 
   const { yMax, yTicks, chartData } = useMemo(() => {
     const rawMax = Math.max(
@@ -162,7 +215,7 @@ export function WeeklyLoadACWRChart({
 
     const mapped = data.map((w) => ({
       ...w,
-      label: formatDayShort(w.weekStart),
+      label: w.isCurrentWeek ? `${formatDayShort(w.weekStart)}*` : formatDayShort(w.weekStart),
       bandRed:
         w.chronicLoadAU != null
           ? Math.max(0, max - (w.bandLow + w.bandSweet + w.bandAmber))
@@ -171,16 +224,22 @@ export function WeeklyLoadACWRChart({
     return { yMax: max, yTicks: ticks, chartData: mapped };
   }, [data]);
 
-  const latest = data[data.length - 1];
+  const lastCompleted =
+    data.length >= 2 && data[data.length - 1]?.isCurrentWeek
+      ? data[data.length - 2]
+      : data[data.length - 1];
+  const headerAcwr = rollingAcwr !== undefined ? rollingAcwr : lastCompleted?.acwr ?? null;
+  const headerLabel = rollingAcwr !== undefined ? 'ACWR (7 d)' : 'Siste fullførte uke';
   const hasAnyLoad = data.some((w) => w.weeklyLoadAU > 0);
+  const tooltipStyle = useMemo(() => chartTooltipStyle(ct), [ct]);
 
   return (
     <Card>
       <div className="mb-3 flex items-baseline justify-between gap-2">
         <CardTitle className="mb-0">{title}</CardTitle>
-        {latest?.acwr != null && (
+        {headerAcwr != null && (
           <span className="text-xs font-semibold text-app-text/75">
-            ACWR: <strong className="text-app-gold">{latest.acwr.toFixed(2)}</strong>
+            {headerLabel}: <strong className="text-app-gold">{headerAcwr.toFixed(2)}</strong>
           </span>
         )}
       </div>
@@ -198,8 +257,12 @@ export function WeeklyLoadACWRChart({
                 <XAxis dataKey="label" tick={{ fill: ct.tick, fontSize: 10 }} minTickGap={16} />
                 <YAxis domain={[0, yMax]} ticks={yTicks} tick={{ fill: ct.tick, fontSize: 10 }} />
                 <Tooltip
-                  contentStyle={chartTooltipStyle()}
-                  labelFormatter={(l) => `Uke fra ${l}`}
+                  contentStyle={tooltipStyle}
+                  labelFormatter={(l) =>
+                    String(l).endsWith('*')
+                      ? `Uke fra ${String(l).slice(0, -1)} (pågående uke)`
+                      : `Uke fra ${l}`
+                  }
                   formatter={(v: number, name: string, item: { payload?: WeeklyLoadACWRPoint }) => {
                     if (
                       name === 'bandLow' ||
@@ -210,10 +273,13 @@ export function WeeklyLoadACWRChart({
                       return [null, null];
                     }
                     if (name === 'Ukebelastning') {
+                      const ongoing = item.payload?.isCurrentWeek ? ' · pågående uke' : '';
                       const acwrTxt =
                         item.payload?.acwr != null
-                          ? ` (ACWR ${item.payload.acwr.toFixed(2)} · ${ACWR_AU_ZONE_LABELS[item.payload.zone]})`
-                          : '';
+                          ? ` (ACWR ${item.payload.acwr.toFixed(2)} · ${ACWR_AU_ZONE_LABELS[item.payload.zone]}${ongoing})`
+                          : ongoing
+                            ? ` (${ongoing.slice(3)})`
+                            : '';
                       return [`${v} AU${acwrTxt}`, 'Uke'];
                     }
                     if (name === '4-ukers snitt') {
@@ -268,13 +334,20 @@ export function WeeklyLoadACWRChart({
                 <Bar
                   dataKey="weeklyLoadAU"
                   barSize={data.length > 10 ? 10 : 14}
-                  fill={ct.loadMid}
-                  fillOpacity={0.85}
-                  stroke={ct.gold}
-                  strokeWidth={1}
                   radius={[4, 4, 0, 0]}
                   name="Ukebelastning"
-                />
+                >
+                  {chartData.map((entry) => (
+                    <Cell
+                      key={entry.weekStart}
+                      fill={ct.loadMid}
+                      fillOpacity={entry.isCurrentWeek ? 0.4 : 0.85}
+                      stroke={ct.gold}
+                      strokeWidth={entry.isCurrentWeek ? 1.5 : 1}
+                      strokeDasharray={entry.isCurrentWeek ? '3 2' : undefined}
+                    />
+                  ))}
+                </Bar>
                 <Line
                   type="monotone"
                   dataKey="chronicLoadAU"
@@ -305,6 +378,7 @@ export function WeeklyLoadACWRChart({
               <span className="inline-block h-0.5 w-3 bg-app-gold" />
               4-ukers snitt
             </span>
+            <span className="flex items-center gap-1">* pågående uke</span>
           </div>
           <p className="mt-1.5 text-[11px] leading-relaxed text-app-text/55">
             AU = sum av øktenes sRPE (RPE × min). ACWR er en sammenligning mot eget snitt, ikke en
@@ -325,11 +399,12 @@ export function RpeByTypeChart({
 }: {
   sessions: SessionEntry[];
   categories: Category[];
-  days?: number;
+  days?: number | 'all';
   title?: string;
 }) {
-  const ct = useMemo(() => chartTheme(), []);
+  const ct = useChartTheme();
   const [selectedType, setSelectedType] = useState<string>('all');
+  const tooltipStyle = useMemo(() => chartTooltipStyle(ct), [ct]);
 
   const availableTypes = useMemo(() => {
     const counts = new Map<string, number>();
@@ -372,10 +447,11 @@ export function RpeByTypeChart({
       </div>
 
       {availableTypes.length > 0 && (
-        <div className="mb-3 flex flex-wrap gap-1.5">
+        <div className="no-print mb-3 flex flex-wrap gap-1.5">
           <button
             type="button"
             onClick={() => setSelectedType('all')}
+            aria-pressed={selectedType === 'all'}
             className={`chip px-2.5 py-1 text-xs ${
               selectedType === 'all'
                 ? 'border-app-gold bg-app-gold/20 text-app-gold'
@@ -389,6 +465,7 @@ export function RpeByTypeChart({
               key={t.key}
               type="button"
               onClick={() => setSelectedType(t.key)}
+              aria-pressed={selectedType === t.key}
               className={`chip px-2.5 py-1 text-xs ${
                 selectedType === t.key
                   ? 'border-app-gold bg-app-gold/20 text-app-gold'
@@ -403,7 +480,9 @@ export function RpeByTypeChart({
 
       {series.length === 0 ? (
         <p className="text-sm text-app-text/60">
-          Ingen registrerte økter siste {days} dager.
+          {days === 'all'
+            ? 'Ingen registrerte økter ennå.'
+            : `Ingen registrerte økter siste ${days} dager.`}
         </p>
       ) : (
         <div className="h-44 w-full">
@@ -421,7 +500,7 @@ export function RpeByTypeChart({
                 />
               )}
               <Tooltip
-                contentStyle={chartTooltipStyle()}
+                contentStyle={tooltipStyle}
                 formatter={(
                   v: number,
                   _name: string,

@@ -16,6 +16,7 @@ export const XLSX_MIME_TYPE =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 const XML_HEADER = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+// eslint-disable-next-line no-control-regex
 const ILLEGAL_XML_CONTROL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g;
 
 const encoder = new TextEncoder();
@@ -46,7 +47,7 @@ function sanitizeSheetNames(sheets: XlsxSheet[]): string[] {
     const cleaned = sheet.name
       .replace(/[:\\/?*[\]]/g, ' ')
       .trim() || `Ark ${idx + 1}`;
-    let base = cleaned.slice(0, 31).trim() || `Ark ${idx + 1}`;
+    const base = cleaned.slice(0, 31).trim() || `Ark ${idx + 1}`;
     let candidate = base;
     let suffix = 2;
     while (used.has(candidate.toLowerCase())) {

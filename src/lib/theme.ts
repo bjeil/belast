@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+
 /**
  * Tema-hjelpere. Fargene leses fra CSS-variablene i index.css, slik at
  * grafer (recharts) følger samme tema som resten av appen — også i lyst tema.
@@ -52,20 +54,37 @@ export function chartTheme(): ChartTheme {
   };
 }
 
+/** React-hook som returnerer oppdatert grafpalett når lys/mørk-tema byttes. */
+export function useChartTheme(): ChartTheme {
+  const [theme, setTheme] = useState<ChartTheme>(() => chartTheme());
+
+  useEffect(() => {
+    if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return;
+    const observer = new MutationObserver(() => {
+      setTheme(chartTheme());
+    });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, []);
+
+  return theme;
+}
+
 /** Kontrast-tekstfarge for gull-bakgrunn (mørk tekst i begge tema). */
 export const ON_GOLD_TEXT = '#132436';
 
-/** Standard tooltip-stil for recharts, tema-tilpasset. */
-export function chartTooltipStyle(): {
+/** Standard tooltip-stil for recharts, tema-tilpasset (gyldig CSS rgb(... / alpha)). */
+export function chartTooltipStyle(theme?: ChartTheme): {
   background: string;
   border: string;
   borderRadius: number;
   color: string;
 } {
-  const t = chartTheme();
+  const t = theme ?? chartTheme();
+  const alpha = isLightTheme() ? 0.2 : 0.15;
   return {
     background: t.tooltipBg,
-    border: `1px solid ${t.tooltipBorder}${isLightTheme() ? '33' : '26'}`,
+    border: `1px solid rgb(${t.tooltipBorder} / ${alpha})`,
     borderRadius: 12,
     color: t.tooltipText
   };

@@ -2,7 +2,7 @@ import { addDays, startOfDay } from 'date-fns';
 import type { Category, DailyEntry, DayEntry, InjuryEntry, SessionEntry, V2Data } from './types';
 import { categoryLabel } from './categories';
 import { formatDayLong, formatDayShort, parseDay, toISODate, todayISO } from './dates';
-import { convertLegacyDayEntry } from './migrationSplit';
+import { convertLegacyDayEntry, deterministicUuid } from './migrationSplit';
 import { groupV2ByDate, isEffectiveRestDay } from './completeness';
 import {
   ACWR_AU_ZONE_LABELS,
@@ -67,7 +67,107 @@ export function exportBackup(data: V2Data, categories: Category[] = []): void {
   downloadJson(buildBackup(data, categories), `belast-backup-${date}.json`);
 }
 
-/** Parser JSON-backup (v4 direkte, eller konverterer eldre v1–v3 backups via split-reglene). */
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isValidIsoDate(v: unknown): v is string {
+  return typeof v === 'string' && ISO_DATE_RE.test(v);
+}
+
+function isFiniteInRange(v: unknown, min: number, max: number): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
+}
+
+function validateSessionRecord(raw: unknown, idx: number): SessionEntry {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error(`Ugyldig økt på rad ${idx + 1}`);
+  }
+  const s = raw as Partial<SessionEntry>;
+  if (typeof s.id !== 'string' || !s.id.trim()) {
+    throw new Error(`Økt på rad ${idx + 1} mangler gyldig id`);
+  }
+  if (!isValidIsoDate(s.date)) {
+    throw new Error(`Økt på rad ${idx + 1} har ugyldig dato`);
+  }
+  if (typeof s.activity !== 'string' || !s.activity.trim()) {
+    throw new Error(`Økt på rad ${idx + 1} mangler aktivitetstype`);
+  }
+  if (!isFiniteInRange(s.rpe, 1, 10)) {
+    throw new Error(`Økt på rad ${idx + 1} har ugyldig RPE (må være 1–10)`);
+  }
+  if (s.durationMin != null && !isFiniteInRange(s.durationMin, 0, 1440)) {
+    throw new Error(`Økt på rad ${idx + 1} har ugyldig varighet (må være 0–1440 min)`);
+  }
+  return {
+    id: s.id,
+    date: s.date,
+    activity: s.activity,
+    rpe: Math.round(s.rpe),
+    durationMin: s.durationMin != null ? Math.round(s.durationMin) : undefined,
+    note: typeof s.note === 'string' ? s.note : undefined,
+    updatedAt: typeof s.updatedAt === 'string' && s.updatedAt ? s.updatedAt : new Date().toISOString()
+  };
+}
+
+function validateInjuryRecord(raw: unknown, idx: number): InjuryEntry {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error(`Ugyldig skade på rad ${idx + 1}`);
+  }
+  const inj = raw as Partial<InjuryEntry>;
+  if (typeof inj.id !== 'string' || !inj.id.trim()) {
+    throw new Error(`Skade på rad ${idx + 1} mangler gyldig id`);
+  }
+  if (!isValidIsoDate(inj.date)) {
+    throw new Error(`Skade på rad ${idx + 1} har ugyldig dato`);
+  }
+  if (typeof inj.bodyPart !== 'string' || !inj.bodyPart.trim()) {
+    throw new Error(`Skade på rad ${idx + 1} mangler kroppsdel`);
+  }
+  if (!isFiniteInRange(inj.pain, 1, 10)) {
+    throw new Error(`Skade på rad ${idx + 1} har ugyldig smertenivå (må være 1–10)`);
+  }
+  return {
+    id: inj.id,
+    date: inj.date,
+    bodyPart: inj.bodyPart,
+    pain: Math.round(inj.pain),
+    note: typeof inj.note === 'string' ? inj.note : undefined,
+    updatedAt: typeof inj.updatedAt === 'string' && inj.updatedAt ? inj.updatedAt : new Date().toISOString()
+  };
+}
+
+function validateDailyRecord(raw: unknown, idx: number): DailyEntry {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error(`Ugyldig dagsregistrering på rad ${idx + 1}`);
+  }
+  const d = raw as Partial<DailyEntry>;
+  if (typeof d.id !== 'string' || !d.id.trim()) {
+    throw new Error(`Dagsregistrering på rad ${idx + 1} mangler gyldig id`);
+  }
+  if (!isValidIsoDate(d.date)) {
+    throw new Error(`Dagsregistrering på rad ${idx + 1} har ugyldig dato`);
+  }
+  if (d.sleepScore != null && !isFiniteInRange(d.sleepScore, 1, 10)) {
+    throw new Error(`Dagsregistrering ${d.date} har ugyldig søvnkvalitet (1–10)`);
+  }
+  if (d.sleepHours != null && !isFiniteInRange(d.sleepHours, 0, 12)) {
+    throw new Error(`Dagsregistrering ${d.date} har ugyldig søvnlengde (0–12 timer)`);
+  }
+  if (d.nutritionScore != null && !isFiniteInRange(d.nutritionScore, 1, 10)) {
+    throw new Error(`Dagsregistrering ${d.date} har ugyldig næringskvalitet (1–10)`);
+  }
+  return {
+    id: d.id,
+    date: d.date,
+    sleepScore: d.sleepScore != null ? Math.round(d.sleepScore) : undefined,
+    sleepHours: d.sleepHours != null ? Math.round(d.sleepHours) : undefined,
+    nutritionScore: d.nutritionScore != null ? Math.round(d.nutritionScore) : undefined,
+    restDay: Boolean(d.restDay),
+    note: typeof d.note === 'string' ? d.note : undefined,
+    updatedAt: typeof d.updatedAt === 'string' && d.updatedAt ? d.updatedAt : new Date().toISOString()
+  };
+}
+
+/** Parser og validerer JSON-backup (v4 direkte, eller konverterer eldre v1–v3 backups deterministisk). */
 export function parseBackup(text: string): ParsedBackup {
   const parsed = JSON.parse(text);
   if (parsed?.format !== 'belast-backup') {
@@ -85,9 +185,9 @@ export function parseBackup(text: string): ParsedBackup {
     return {
       version: 4,
       categories: Array.isArray(parsed.categories) ? parsed.categories : undefined,
-      sessions: parsed.sessions,
-      injuries: parsed.injuries,
-      dailyEntries: parsed.dailyEntries
+      sessions: parsed.sessions.map((s: unknown, i: number) => validateSessionRecord(s, i)),
+      injuries: parsed.injuries.map((inj: unknown, i: number) => validateInjuryRecord(inj, i)),
+      dailyEntries: parsed.dailyEntries.map((d: unknown, i: number) => validateDailyRecord(d, i))
     };
   }
 
@@ -99,10 +199,16 @@ export function parseBackup(text: string): ParsedBackup {
     const injuries: InjuryEntry[] = [];
     const dailyEntries: DailyEntry[] = [];
     for (const entry of parsed.entries as DayEntry[]) {
-      const converted = convertLegacyDayEntry(entry);
-      sessions.push(...converted.sessions);
-      injuries.push(...converted.injuries);
-      dailyEntries.push(converted.dailyEntry);
+      if (!entry || !isValidIsoDate(entry.date)) {
+        throw new Error('Eldre backup inneholder en post med ugyldig dato');
+      }
+      let seq = 0;
+      const converted = convertLegacyDayEntry(entry, () =>
+        deterministicUuid(`legacy-v${parsed.version}:${entry.date}:${seq++}`)
+      );
+      sessions.push(...converted.sessions.map((s, i) => validateSessionRecord(s, i)));
+      injuries.push(...converted.injuries.map((inj, i) => validateInjuryRecord(inj, i)));
+      dailyEntries.push(validateDailyRecord(converted.dailyEntry, 0));
     }
     return {
       version: parsed.version,
@@ -124,6 +230,13 @@ function bodyPartLabel(categories: Category[], key: string): string {
   return categoryLabel(categories, 'body_part', key).label;
 }
 
+const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+
+function csvCell(raw: string): string {
+  const safe = FORMULA_PREFIX_RE.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
 export function buildCsv(data: V2Data, categories: Category[] = []): string {
   const header = [
     'Dato',
@@ -139,8 +252,7 @@ export function buildCsv(data: V2Data, categories: Category[] = []): string {
     'Hviledag',
     'Kommentar'
   ];
-  const escape = (v: string): string => `"${v.replace(/"/g, '""')}"`;
-  const rows: string[] = [header.map(escape).join(';')];
+  const rows: string[] = [header.map(csvCell).join(';')];
 
   const { sessionsByDate, injuriesByDate, dailyByDate } = groupV2ByDate(data);
   const allDates = new Set<string>([
@@ -160,13 +272,23 @@ export function buildCsv(data: V2Data, categories: Category[] = []): string {
     const sleepHours = daily?.sleepHours != null ? String(daily.sleepHours) : '';
     const nutrition = daily?.nutritionScore != null ? String(daily.nutritionScore) : '';
 
-    if (daySessions.length === 0 && dayInjuries.length === 0) {
+    // Egen «Dag»-rad når dagsdata finnes, slik at søvn/næring ikke dupliseres
+    // per økt/skade og daglig notat aldri går tapt.
+    const hasDailyRow =
+      daily != null &&
+      (sleepScore !== '' ||
+        sleepHours !== '' ||
+        nutrition !== '' ||
+        restDay !== '' ||
+        Boolean(daily.note?.trim()) ||
+        (daySessions.length === 0 && dayInjuries.length === 0));
+
+    if (hasDailyRow) {
       rows.push(
         [date, weekday, 'Dag', '', '', '', '', sleepScore, sleepHours, nutrition, restDay, daily?.note ?? '']
-          .map((v) => escape(String(v)))
+          .map((v) => csvCell(String(v)))
           .join(';')
       );
-      continue;
     }
 
     for (const s of daySessions) {
@@ -180,13 +302,13 @@ export function buildCsv(data: V2Data, categories: Category[] = []): string {
           String(s.rpe),
           s.durationMin != null ? String(s.durationMin) : '',
           au,
-          sleepScore,
-          sleepHours,
-          nutrition,
           '',
-          s.note ?? daily?.note ?? ''
+          '',
+          '',
+          '',
+          s.note ?? ''
         ]
-          .map((v) => escape(String(v)))
+          .map((v) => csvCell(String(v)))
           .join(';')
       );
     }
@@ -201,13 +323,13 @@ export function buildCsv(data: V2Data, categories: Category[] = []): string {
           String(inj.pain),
           '',
           '',
-          sleepScore,
-          sleepHours,
-          nutrition,
-          restDay,
+          '',
+          '',
+          '',
+          '',
           inj.note ?? ''
         ]
-          .map((v) => escape(String(v)))
+          .map((v) => csvCell(String(v)))
           .join(';')
       );
     }
@@ -829,7 +951,7 @@ export async function shareExport(params: {
     typeof File !== 'undefined'
   ) {
     const file = new File([blob], filename, { type: mimeType });
-    let canWithText = false;
+    let canWithText: boolean;
     let canFileOnly = false;
     try {
       canWithText = navigator.canShare({ files: [file], title, text: summary });

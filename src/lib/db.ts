@@ -351,8 +351,68 @@ export async function kvSet(key: string, value: unknown): Promise<void> {
   await db.kv.put({ key, value });
 }
 
+export async function importBackupBulk(data: V2Data): Promise<void> {
+  await db.transaction('rw', db.sessions, db.injuries, db.dailyEntries, db.syncMeta, async () => {
+    const sessionDates = new Set<string>();
+    const metaRows: SyncMetaRow[] = [];
+
+    const sessionsToPut: SessionEntry[] = data.sessions.map((s) => {
+      sessionDates.add(s.date);
+      const id = s.id || makeUuid();
+      const updatedAt = s.updatedAt || new Date().toISOString();
+      metaRows.push({
+        key: metaKey('session', id),
+        entityType: 'session',
+        entityId: id,
+        syncedAt: '',
+        dirty: true,
+        deleted: false
+      });
+      return { ...s, id, updatedAt };
+    });
+
+    const injuriesToPut: InjuryEntry[] = data.injuries.map((inj) => {
+      const id = inj.id || makeUuid();
+      const updatedAt = inj.updatedAt || new Date().toISOString();
+      metaRows.push({
+        key: metaKey('injury', id),
+        entityType: 'injury',
+        entityId: id,
+        syncedAt: '',
+        dirty: true,
+        deleted: false
+      });
+      return { ...inj, id, updatedAt };
+    });
+
+    const existingSessions = await db.sessions.toArray();
+    for (const s of existingSessions) sessionDates.add(s.date);
+
+    const dailyToPut: DailyEntry[] = data.dailyEntries.map((d) => {
+      const id = d.id || makeUuid();
+      const updatedAt = d.updatedAt || new Date().toISOString();
+      const restDay = sessionDates.has(d.date) ? false : Boolean(d.restDay);
+      metaRows.push({
+        key: metaKey('daily', d.date),
+        entityType: 'daily',
+        entityId: d.date,
+        syncedAt: '',
+        dirty: true,
+        deleted: false
+      });
+      return { ...d, id, restDay, updatedAt };
+    });
+
+    if (sessionsToPut.length > 0) await db.sessions.bulkPut(sessionsToPut);
+    if (injuriesToPut.length > 0) await db.injuries.bulkPut(injuriesToPut);
+    if (dailyToPut.length > 0) await db.dailyEntries.bulkPut(dailyToPut);
+    if (metaRows.length > 0) await db.syncMeta.bulkPut(metaRows);
+  });
+}
+
 export async function getSettings(): Promise<AppSettings> {
-  return kvGet<AppSettings>('settings', { theme: 'dark' });
+  const stored = await kvGet<Partial<AppSettings>>('settings', {});
+  return { theme: 'dark', ...stored };
 }
 
 export async function saveSettings(settings: AppSettings): Promise<void> {

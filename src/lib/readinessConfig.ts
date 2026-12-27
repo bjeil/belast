@@ -12,6 +12,12 @@ export const READINESS_CONFIG = {
     amberMin: 5 // 5–6,9: gul, < 5: rød
   },
 
+  /** Søvnlengde (timer): 7-dagers snitt (tilpasset ungdomsutøver). */
+  sleepHours: {
+    greenMin: 8, // >= 8 t: grønn
+    amberMin: 7 // 7–7,9 t: gul, < 7 t: rød
+  },
+
   /** Næringskvalitet (1–10): 7-dagers snitt. */
   nutrition: {
     greenMin: 7, // >= 7: grønn
@@ -29,6 +35,13 @@ export const READINESS_CONFIG = {
   acwr: {
     lowMax: 0.8, // < 0,8: lav belastning
     sweetMax: 1.3, // 0,8–1,3: grønn «sweet spot»
-    redMin: 1.5 // > 1,3 til < 1,5: gul advarsel; >= 1,5: rød høy risiko
+    redMin: 1.5, // > 1,3 til < 1,5: gul advarsel; >= 1,5: rød høy risiko
+    minHistoryDays: 21 // minimum dager siden første økt før ACWR-varsler aktiveres
+  },
+
+  /** Fosters treningsmonotoni (snitt / standardavvik siste 7 dager). */
+  monotony: {
+    moderateMin: 1.5,
+    highMin: 2.0
   }
 } as const;

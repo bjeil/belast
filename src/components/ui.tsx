@@ -64,6 +64,7 @@ export function Slider({
   min = 1,
   max = 10,
   onChange,
+  onInteract,
   variant = 'load',
   ariaLabel
 }: {
@@ -71,6 +72,7 @@ export function Slider({
   min?: number;
   max?: number;
   onChange: (v: number) => void;
+  onInteract?: (currentValue: number) => void;
   variant?: 'load' | 'pain' | 'sleep' | 'nutrition';
   ariaLabel: string;
 }) {
@@ -90,25 +92,10 @@ export function Slider({
       value={value}
       aria-label={ariaLabel}
       onChange={(e) => onChange(Number(e.target.value))}
+      onClick={(e) => onInteract?.(Number(e.currentTarget.value))}
       className={`h-2 w-full cursor-pointer appearance-none rounded-full ${trackClass} slider-${variant}`}
     />
   );
-}
-
-/** Farge for belastningsnivå i kalender/heatmap (0-10). */
-export function loadColorClass(v: number): string {
-  if (v === 0) return 'bg-rest/40 text-app-text/50';
-  if (v >= 8) return 'bg-app-gold text-[#132436] font-bold';
-  if (v >= 5) return 'bg-load-mid text-[#132436]';
-  return 'bg-load-low text-app-text';
-}
-
-/** Inline-stil-variant for heatmap-celler (små firkanter). */
-export function loadColorBgClass(v: number): string {
-  if (v === 0) return 'bg-rest/40';
-  if (v >= 8) return 'bg-app-gold';
-  if (v >= 5) return 'bg-load-mid';
-  return 'bg-load-low';
 }
 
 /** Fargeklasser for score-bokser i loggtabellen (1-10). */
@@ -116,20 +103,20 @@ export type ScoreKind = 'load' | 'sleep' | 'nutrition' | 'pain';
 
 export function scoreBoxClass(kind: ScoreKind, v: number): string {
   if (kind === 'load') {
-    if (v <= 3) return 'bg-score-cyan text-[#0c1826] dark:text-white';
-    if (v <= 6) return 'bg-score-yellow text-[#0c1826] dark:text-white';
-    if (v <= 8) return 'bg-score-orange text-white';
+    if (v <= 3) return 'bg-score-cyan text-[#0c1826]';
+    if (v <= 6) return 'bg-score-yellow text-[#0c1826]';
+    if (v <= 8) return 'bg-score-orange text-[#0c1826] dark:text-[#0c1826]';
     return 'bg-score-red text-white';
   }
   if (kind === 'sleep' || kind === 'nutrition') {
     if (v <= 2) return 'bg-score-red text-white';
-    if (v <= 4) return 'bg-score-orange text-white';
-    if (v <= 7) return 'bg-score-yellow text-[#0c1826] dark:text-white';
-    return 'bg-score-green text-[#0c1826] dark:text-white';
+    if (v <= 4) return 'bg-score-orange text-[#0c1826]';
+    if (v <= 7) return 'bg-score-yellow text-[#0c1826]';
+    return 'bg-score-green text-[#0c1826]';
   }
   // pain
-  if (v <= 3) return 'bg-score-yellow text-[#0c1826] dark:text-white';
-  if (v <= 6) return 'bg-score-orange text-white';
+  if (v <= 3) return 'bg-score-yellow text-[#0c1826]';
+  if (v <= 6) return 'bg-score-orange text-[#0c1826]';
   return 'bg-score-red text-white';
 }
 

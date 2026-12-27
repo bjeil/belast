@@ -163,14 +163,32 @@ export async function getCategoryLabel(
   return categoryLabel(await getAllCategoryRows(), kind, key);
 }
 
-/** Første oppsett: lagre standardkategorier lokalt dersom ingenting er lagret. */
+/**
+ * Første oppsett: lagre standardkategorier lokalt dersom ingenting er lagret.
+ * Lagres med dirty: false og fast epoch-tidsstempel slik at fersk innlogging
+ * eller lokal sletting ALDRI overskriver tilpassede kategorier i skyen.
+ */
 export async function seedDefaultCategories(): Promise<Category[]> {
   const existing = await getAllCategoryRows();
   if (existing.length > 0) return existing;
-  for (const c of DEFAULT_CATEGORIES) {
-    await saveCategoryRow({ ...c, dirty: true });
-  }
+  const seeded = DEFAULT_CATEGORIES.map((c) => ({
+    ...c,
+    dirty: false,
+    updatedAt: c.updatedAt
+  }));
+  writeStore(seeded);
   return getAllCategoryRows();
+}
+
+/**
+ * Merk u-endrede standardkategorier som dirty når skyen bekreftet ikke har noen
+ * kategorier ennå (slik at en helt ny bruker får standardene pushet til skyen).
+ */
+export async function markDefaultCategoriesDirty(): Promise<void> {
+  const all = readStore();
+  if (all.length === 0) return;
+  const updated = all.map((c) => ({ ...c, dirty: true }));
+  writeStore(updated);
 }
 
 /** Opprett ny kategori (med unik nøkkel basert på etikett). */
