@@ -52,31 +52,53 @@ export const ACWR_AU_ZONE_LABELS: Record<AcwrZone, string> = {
 
 /**
  * Akutt:kronisk forhold (ACWR) i AU basert på individuelle økter (sRPE = RPE × min).
- * Akutt = sum AU siste 7 dager.
- * Kronisk = ukesnitt AU over de 4 foregående ukene (dag 8–35 bakover, sum / 4).
+ * Ekskluderer i dag dersom i dag verken har økter eller er markert som hviledag
+ * (så morgendropp unngås — konsistent med søvn, næring og timer 7 d).
+ * Krever minst `READINESS_CONFIG.acwr.minHistoryDays` dager siden første økt før
+ * ACWR-ratio og varsler vises.
  */
 export function computeAUACWR(
   sessions: SessionEntry[],
-  now: Date = new Date()
-): { acute: number; chronic: number; ratio: number | null; zone: AcwrZone } {
+  now: Date = new Date(),
+  options?: { includeTodayIfNoSessions?: boolean }
+): {
+  acute: number;
+  chronic: number;
+  ratio: number | null;
+  zone: AcwrZone;
+  insufficientHistory: boolean;
+} {
   const byDate = new Map<string, number>();
+  let earliestDate: string | null = null;
   for (const s of sessions) {
     byDate.set(s.date, (byDate.get(s.date) ?? 0) + sessionLoadAU(s));
+    if (earliestDate === null || s.date < earliestDate) earliestDate = s.date;
   }
+
   const today = startOfDay(now);
+  const todayStr = toISODate(today);
+  const hasTodaySession = byDate.has(todayStr);
+  const endDay =
+    hasTodaySession || options?.includeTodayIfNoSessions ? today : addDays(today, -1);
 
   let acute = 0;
   for (let off = 0; off < 7; off++) {
-    acute += byDate.get(toISODate(addDays(today, -off))) ?? 0;
+    acute += byDate.get(toISODate(addDays(endDay, -off))) ?? 0;
   }
 
   let chronicTotal = 0;
   for (let off = 7; off < 35; off++) {
-    chronicTotal += byDate.get(toISODate(addDays(today, -off))) ?? 0;
+    chronicTotal += byDate.get(toISODate(addDays(endDay, -off))) ?? 0;
   }
   const chronic = chronicTotal / 4;
-  const ratio = chronic > 0 ? acute / chronic : null;
-  return { acute, chronic, ratio, zone: acwrZoneAU(ratio) };
+
+  const historyDays =
+    earliestDate !== null ? differenceInCalendarDays(endDay, parseDay(earliestDate)) + 1 : 0;
+  const insufficientHistory =
+    chronic <= 0 || historyDays < READINESS_CONFIG.acwr.minHistoryDays;
+
+  const ratio = insufficientHistory ? null : acute / chronic;
+  return { acute, chronic, ratio, zone: acwrZoneAU(ratio), insufficientHistory };
 }
 
 export interface WeeklyLoadACWRPoint {
@@ -91,6 +113,7 @@ export interface WeeklyLoadACWRPoint {
   bandLow: number;
   bandSweet: number;
   bandAmber: number;
+  isCurrentWeek: boolean;
 }
 
 /**
@@ -167,7 +190,8 @@ export function weeklyLoadACWRSeries(
       activeDays: current.activeDates.size,
       bandLow,
       bandSweet,
-      bandAmber
+      bandAmber,
+      isCurrentWeek: i === totalWeeks - 1
     });
   }
   return out;
@@ -208,10 +232,21 @@ export interface ReadinessSummary {
   headline: string;
   advice: string;
   reasons: string[];
-  sleep: ReadinessFlag & { avg7d: number | null; count: number };
+  sleep: ReadinessFlag & {
+    avg7d: number | null;
+    avgHours7d: number | null;
+    count: number;
+    hoursCount: number;
+  };
   nutrition: ReadinessFlag & { avg7d: number | null; count: number };
   pain: ReadinessFlag & { max7d: number; daysWithPain7d: number; consecutiveHighDays: number };
-  acwr: ReadinessFlag & { acute: number; chronic: number; ratio: number | null; zone: AcwrZone };
+  acwr: ReadinessFlag & {
+    acute: number;
+    chronic: number;
+    ratio: number | null;
+    zone: AcwrZone;
+    insufficientHistory: boolean;
+  };
 }
 
 function scoreRag(avg: number | null, greenMin: number, amberMin: number): RagStatus {
@@ -221,9 +256,22 @@ function scoreRag(avg: number | null, greenMin: number, amberMin: number): RagSt
   return 'red';
 }
 
+function worstRag(a: RagStatus, b: RagStatus): RagStatus {
+  const rank: Record<RagStatus, number> = {
+    unknown: 0,
+    low: 1,
+    green: 1,
+    amber: 2,
+    red: 3
+  };
+  if (a === 'unknown') return b;
+  if (b === 'unknown') return a;
+  return rank[b] > rank[a] ? b : a;
+}
+
 function rollingDailyScores(
   dailyEntries: V2Data['dailyEntries'],
-  field: 'sleepScore' | 'nutritionScore',
+  field: 'sleepScore' | 'sleepHours' | 'nutritionScore',
   windowDaysCount: number,
   now: Date
 ): number[] {
@@ -245,7 +293,8 @@ function rollingDailyScores(
 
 /**
  * Goldilocks beredskaps- og restitusjonsstatus (Hjem-toppstripe).
- * Leser søvn/næring fra `dailyEntries`, smerte fra `injuries` og ACWR fra `sessions`.
+ * Leser søvn/næring (inkl. søvnlengde i timer) fra `dailyEntries`, smerte fra `injuries`
+ * og ACWR fra `sessions`.
  */
 export function computeReadiness(data: V2Data, now: Date = new Date()): ReadinessSummary {
   const window = READINESS_CONFIG.rollingWindowDays as 7;
@@ -254,11 +303,23 @@ export function computeReadiness(data: V2Data, now: Date = new Date()): Readines
   const sleepVals = rollingDailyScores(data.dailyEntries, 'sleepScore', window, now);
   const sleepAvg =
     sleepVals.length > 0 ? sleepVals.reduce((s, v) => s + v, 0) / sleepVals.length : null;
-  const sleepStatus = scoreRag(
+  const sleepScoreStatus = scoreRag(
     sleepAvg,
     READINESS_CONFIG.sleep.greenMin,
     READINESS_CONFIG.sleep.amberMin
   );
+
+  const sleepHoursVals = rollingDailyScores(data.dailyEntries, 'sleepHours', window, now);
+  const sleepHoursAvg =
+    sleepHoursVals.length > 0
+      ? sleepHoursVals.reduce((s, v) => s + v, 0) / sleepHoursVals.length
+      : null;
+  const sleepHoursStatus = scoreRag(
+    sleepHoursAvg,
+    READINESS_CONFIG.sleepHours.greenMin,
+    READINESS_CONFIG.sleepHours.amberMin
+  );
+  const sleepStatus = worstRag(sleepScoreStatus, sleepHoursStatus);
 
   const nutVals = rollingDailyScores(data.dailyEntries, 'nutritionScore', window, now);
   const nutAvg = nutVals.length > 0 ? nutVals.reduce((s, v) => s + v, 0) / nutVals.length : null;
@@ -283,7 +344,9 @@ export function computeReadiness(data: V2Data, now: Date = new Date()): Readines
         ? 'amber'
         : 'green';
 
-  const acwr = computeAUACWR(data.sessions, now);
+  const todayStr = todayISO(now);
+  const hasTodayRest = data.dailyEntries.some((d) => d.date === todayStr && d.restDay);
+  const acwr = computeAUACWR(data.sessions, now, { includeTodayIfNoSessions: hasTodayRest });
   const acwrStatus: RagStatus =
     acwr.zone === 'danger'
       ? 'red'
@@ -308,7 +371,10 @@ export function computeReadiness(data: V2Data, now: Date = new Date()): Readines
       `Smerte registrert (${daysWithPain7d} ${daysWithPain7d === 1 ? 'dag' : 'dager'}, maks ${maxPain7d}/10)`
     );
   }
-  if (sleepStatus === 'red') reasons.push(`Lav søvnkvalitet (${sleepAvg!.toFixed(1)}/10)`);
+  if (sleepScoreStatus === 'red') reasons.push(`Lav søvnkvalitet (${sleepAvg!.toFixed(1)}/10)`);
+  if (sleepHoursStatus === 'red') {
+    reasons.push(`Lite søvn (${sleepHoursAvg!.toFixed(1)} t i snitt)`);
+  }
   if (nutStatus === 'red') reasons.push(`Lav næringskvalitet (${nutAvg!.toFixed(1)}/10)`);
 
   const hasRedAcwr = acwr.zone === 'danger';
@@ -362,6 +428,21 @@ export function computeReadiness(data: V2Data, now: Date = new Date()): Readines
       'Lavere belastning enn vanlig (f.eks. rolig uke eller ferie) og god beredskap – fint rom for ekstra kvalitet.';
   }
 
+  const sleepValueLabel =
+    sleepAvg !== null
+      ? sleepAvg.toFixed(1)
+      : sleepHoursAvg !== null
+        ? `${sleepHoursAvg.toFixed(1)} t`
+        : '–';
+  const sleepDetail =
+    sleepAvg !== null
+      ? sleepHoursAvg !== null
+        ? `${sleepHoursAvg.toFixed(1)} t · ${sleepVals.length} dgr`
+        : `${sleepVals.length} dgr siste 7 d`
+      : sleepHoursAvg !== null
+        ? `${sleepHoursVals.length} dgr siste 7 d`
+        : 'Ikke ført';
+
   return {
     level,
     call,
@@ -370,10 +451,12 @@ export function computeReadiness(data: V2Data, now: Date = new Date()): Readines
     reasons,
     sleep: {
       avg7d: sleepAvg,
+      avgHours7d: sleepHoursAvg,
       count: sleepVals.length,
+      hoursCount: sleepHoursVals.length,
       status: sleepStatus,
-      valueLabel: sleepAvg !== null ? sleepAvg.toFixed(1) : '–',
-      detail: sleepAvg !== null ? `${sleepVals.length} dgr siste 7 d` : 'Ikke ført'
+      valueLabel: sleepValueLabel,
+      detail: sleepDetail
     },
     nutrition: {
       avg7d: nutAvg,
@@ -397,7 +480,7 @@ export function computeReadiness(data: V2Data, now: Date = new Date()): Readines
       ...acwr,
       status: acwrStatus,
       valueLabel: acwr.ratio !== null ? acwr.ratio.toFixed(2) : '–',
-      detail: ACWR_AU_ZONE_LABELS[acwr.zone]
+      detail: acwr.insufficientHistory ? 'Bygger 4-ukers grunnlag' : ACWR_AU_ZONE_LABELS[acwr.zone]
     }
   };
 }
@@ -412,6 +495,25 @@ export interface RpeSessionPoint {
   note?: string;
 }
 
+function resolveWindowCutoff(
+  days: number | 'all',
+  items: { date: string }[],
+  now: Date
+): { cutoff: Date; spanDays: number } {
+  const today = startOfDay(now);
+  if (days === 'all') {
+    let earliest: string | null = null;
+    for (const it of items) {
+      if (earliest === null || it.date < earliest) earliest = it.date;
+    }
+    if (earliest === null) return { cutoff: addDays(today, -6), spanDays: 7 };
+    const start = parseDay(earliest);
+    const span = Math.max(7, differenceInCalendarDays(today, start) + 1);
+    return { cutoff: addDays(today, -(span - 1)), spanDays: span };
+  }
+  return { cutoff: addDays(today, -(days - 1)), spanDays: days };
+}
+
 /**
  * RPE-trend per individuell økt over tid («skjult tretthet»-sjekk).
  * Filtrerbar på aktivitetstype (eller 'all').
@@ -419,10 +521,10 @@ export interface RpeSessionPoint {
 export function rpeByActivitySeries(
   sessions: SessionEntry[],
   activityKey: ActivityType | 'all',
-  days = 60,
+  days: number | 'all' = 60,
   now: Date = new Date()
 ): RpeSessionPoint[] {
-  const cutoff = startOfDay(addDays(now, -(days - 1)));
+  const { cutoff } = resolveWindowCutoff(days, sessions, now);
   const today = startOfDay(now);
   return sessions
     .filter((s) => {
@@ -455,10 +557,10 @@ export interface ActivityRpeSummary {
 /** Oppsummering per økttype over siste `days` dager (fra individuelle økter). */
 export function activityRpeSummaries(
   sessions: SessionEntry[],
-  days = 90,
+  days: number | 'all' = 90,
   now: Date = new Date()
 ): ActivityRpeSummary[] {
-  const cutoff = startOfDay(addDays(now, -(days - 1)));
+  const { cutoff } = resolveWindowCutoff(days, sessions, now);
   const today = startOfDay(now);
   const map = new Map<
     ActivityType,
@@ -526,6 +628,74 @@ export function hoursTrainedLast7Days(
   return { hours: minutes / 60, minutes, includesToday };
 }
 
+export interface MonotonyStrainResult {
+  weeklyLoadAU: number;
+  dailyMeanAU: number;
+  dailyStdAU: number;
+  monotony: number | null;
+  strain: number | null;
+  level: 'low' | 'moderate' | 'high' | 'unknown';
+  includesToday: boolean;
+}
+
+/**
+ * Fosters treningsmonotoni (snitt / standardavvik av dagsbelastning over 7 dager)
+ * og treningsstress/strain (ukebelastning × monotoni).
+ */
+export function computeMonotonyAndStrain(
+  sessions: SessionEntry[],
+  now: Date = new Date(),
+  includeTodayIfEmpty = false
+): MonotonyStrainResult {
+  const byDate = new Map<string, number>();
+  for (const s of sessions) {
+    byDate.set(s.date, (byDate.get(s.date) ?? 0) + sessionLoadAU(s));
+  }
+  const today = startOfDay(now);
+  const includesToday = byDate.has(toISODate(today)) || includeTodayIfEmpty;
+  const endDay = includesToday ? today : addDays(today, -1);
+
+  const dailyLoads: number[] = [];
+  for (let off = 0; off < 7; off++) {
+    dailyLoads.push(byDate.get(toISODate(addDays(endDay, -off))) ?? 0);
+  }
+  const weeklyLoadAU = Math.round(dailyLoads.reduce((a, b) => a + b, 0));
+  const mean = weeklyLoadAU / 7;
+  const variance = dailyLoads.reduce((sum, x) => sum + (x - mean) ** 2, 0) / 7;
+  const std = Math.sqrt(variance);
+
+  if (weeklyLoadAU <= 0 || std <= 0) {
+    return {
+      weeklyLoadAU,
+      dailyMeanAU: Math.round(mean),
+      dailyStdAU: Math.round(std),
+      monotony: null,
+      strain: null,
+      level: 'unknown',
+      includesToday
+    };
+  }
+
+  const monotony = mean / std;
+  const strain = weeklyLoadAU * monotony;
+  const level: MonotonyStrainResult['level'] =
+    monotony >= READINESS_CONFIG.monotony.highMin
+      ? 'high'
+      : monotony >= READINESS_CONFIG.monotony.moderateMin
+        ? 'moderate'
+        : 'low';
+
+  return {
+    weeklyLoadAU,
+    dailyMeanAU: Math.round(mean),
+    dailyStdAU: Math.round(std),
+    monotony,
+    strain: Math.round(strain),
+    level,
+    includesToday
+  };
+}
+
 /**
  * Vektet dags-RPE (total AU / total varighet i minutter, avrundet til 1 desimal).
  * Faller tilbake til uvektet snitt dersom ingen økter har varighet > 0.
@@ -569,16 +739,18 @@ export interface DailyStats30Point {
   nutritionScore: number | null;
 }
 
-/** Daglig serie for siste `days` dager: dagsbelastning = sum av dagens økter (sRPE AU) og vektet RPE. */
+/** Daglig serie for siste `days` dager (eller `'all'`): dagsbelastning = sum av dagens økter (sRPE AU) og vektet RPE. */
 export function dailyStats30Series(
   data: V2Data,
-  days = 30,
+  days: number | 'all' = 30,
   now: Date = new Date()
 ): DailyStats30Point[] {
   const { sessionsByDate, dailyByDate } = groupV2ByDate(data);
+  const allItems = [...data.sessions, ...data.dailyEntries, ...data.injuries];
+  const { spanDays } = resolveWindowCutoff(days, allItems, now);
   const today = startOfDay(now);
   const out: DailyStats30Point[] = [];
-  for (let i = days - 1; i >= 0; i--) {
+  for (let i = spanDays - 1; i >= 0; i--) {
     const iso = toISODate(addDays(today, -i));
     const daySessions = sessionsByDate.get(iso) ?? [];
     const daily = dailyByDate.get(iso);
@@ -596,13 +768,13 @@ export function dailyStats30Series(
   return out;
 }
 
-/** Aggregering av skader per kroppsdel over siste `days` dager. */
+/** Aggregering av skader per kroppsdel over siste `days` dager (eller `'all'`). */
 export function painByBodyPart(
   injuries: InjuryEntry[],
-  days = 30,
+  days: number | 'all' = 30,
   now: Date = new Date()
 ): Record<BodyPart, { count: number; totalLevel: number; maxLevel: number }> {
-  const cutoff = startOfDay(addDays(now, -(days - 1)));
+  const { cutoff } = resolveWindowCutoff(days, injuries, now);
   const today = startOfDay(now);
   const agg: Record<BodyPart, { count: number; totalLevel: number; maxLevel: number }> = {};
   for (const inj of injuries) {
@@ -615,6 +787,66 @@ export function painByBodyPart(
     agg[inj.bodyPart] = cur;
   }
   return agg;
+}
+
+export interface InjuryTrendSummary {
+  bodyPart: BodyPart;
+  count: number;
+  latestDate: string;
+  latestPain: number;
+  maxPain: number;
+  avgPain: number;
+  trend: 'up' | 'down' | 'stable';
+  points: { date: string; pain: number }[];
+}
+
+/** Longitudinell smertetrend per kroppsdel for valgt tidsrom. */
+export function injuryTrendsByBodyPart(
+  injuries: InjuryEntry[],
+  days: number | 'all' = 30,
+  now: Date = new Date()
+): InjuryTrendSummary[] {
+  const { cutoff } = resolveWindowCutoff(days, injuries, now);
+  const today = startOfDay(now);
+  const map = new Map<BodyPart, Map<string, number>>();
+
+  for (const inj of injuries) {
+    const d = parseDay(inj.date);
+    if (d < cutoff || d > today) continue;
+    const byDate = map.get(inj.bodyPart) ?? new Map<string, number>();
+    byDate.set(inj.date, Math.max(byDate.get(inj.date) ?? 0, inj.pain));
+    map.set(inj.bodyPart, byDate);
+  }
+
+  return Array.from(map.entries())
+    .map(([bodyPart, byDate]) => {
+      const points = Array.from(byDate.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([date, pain]) => ({ date, pain }));
+      const latest = points[points.length - 1];
+      const prev = points.length >= 2 ? points[points.length - 2] : null;
+      const trend: InjuryTrendSummary['trend'] =
+        prev === null
+          ? 'stable'
+          : latest.pain > prev.pain
+            ? 'up'
+            : latest.pain < prev.pain
+              ? 'down'
+              : 'stable';
+      const maxPain = Math.max(...points.map((p) => p.pain));
+      const avgPain = points.reduce((s, p) => s + p.pain, 0) / points.length;
+      return {
+        bodyPart,
+        count: points.length,
+        latestDate: latest.date,
+        latestPain: latest.pain,
+        maxPain,
+        avgPain,
+        trend,
+        points
+      };
+    })
+    .sort((a, b) => b.latestDate.localeCompare(a.latestDate) || b.latestPain - a.latestPain);
 }
 
 export function avgScore(values: (number | undefined | null)[]): number | null {

@@ -8,6 +8,7 @@
  * variablene, og Tailwind-klassene (app-…, load-…, rest) følger automatisk.
  */
 :root {
+  color-scheme: dark;
   --app-bg: 12 24 38;            /* brand-blue-deep #0c1826 */
   --app-surface: 19 36 54;       /* brand-blue #132436 */
   --app-surface-deep: 12 24 38;  /* samme som bg (inputs) */
@@ -46,6 +47,7 @@
 }
 
 :root.light {
+  color-scheme: light;
   --app-bg: 241 245 249;          /* slate-100 */
   --app-surface: 255 255 255;     /* hvit */
   --app-surface-deep: 241 245 249; /* slate-100 (inputs) */
@@ -195,5 +197,47 @@
     background: rgb(var(--app-nutrition));
     border: 3px solid rgb(var(--app-bg));
     cursor: pointer;
+  }
+}
+
+.print-only {
+  display: none;
+}
+
+@media print {
+  :root,
+  :root.light {
+    color-scheme: light;
+    --app-bg: 255 255 255;
+    --app-surface: 255 255 255;
+    --app-surface-deep: 248 250 252;
+    --app-surface-2: 226 232 240;
+    --app-text: 15 23 42;
+    --app-border: 15 23 42;
+    --app-gold: 138 106 20;
+    --app-pain-soft: 185 28 28;
+    --chart-grid: 15 23 42;
+    --chart-tick: 51 65 85;
+  }
+
+  body {
+    background: #fff !important;
+    background-image: none !important;
+    color: #0f172a !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .card {
+    box-shadow: none !important;
+    border-color: rgba(15, 23, 42, 0.2) !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }

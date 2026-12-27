@@ -92,21 +92,23 @@ export default function CategoriesEditor() {
               <p className="mb-2 text-[11px] text-app-text/45">{hint}</p>
               <div className="space-y-1.5">
                 {active.map((c, i) => (
-                  <div key={c.key} className="flex items-center gap-2">
-                    <div className="flex flex-col">
+                  <div key={c.key} className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1">
                       <button
+                        type="button"
                         onClick={() => handleMove(kind, c.key, 'up')}
                         disabled={i === 0}
-                        className="rounded px-1 text-[10px] leading-3 text-app-text/50 hover:bg-app-text/10 hover:text-app-text disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
+                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-app-border/15 text-xs text-app-text/70 hover:bg-app-text/10 hover:text-app-text disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
                         aria-label={`Flytt ${c.label} opp`}
                         title="Flytt opp"
                       >
                         ▲
                       </button>
                       <button
+                        type="button"
                         onClick={() => handleMove(kind, c.key, 'down')}
                         disabled={i === active.length - 1}
-                        className="rounded px-1 text-[10px] leading-3 text-app-text/50 hover:bg-app-text/10 hover:text-app-text disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
+                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-app-border/15 text-xs text-app-text/70 hover:bg-app-text/10 hover:text-app-text disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
                         aria-label={`Flytt ${c.label} ned`}
                         title="Flytt ned"
                       >
@@ -117,16 +119,24 @@ export default function CategoriesEditor() {
                       type="text"
                       defaultValue={c.label}
                       aria-label={`Etikett for ${c.label}`}
-                      onBlur={(e) => {
-                        if (e.target.value.trim() && e.target.value !== c.label) {
-                          void handleRename(c.kind, c.key, e.target.value);
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.currentTarget.blur();
                         }
                       }}
-                      className="flex-1 rounded-lg border border-app-border/15 bg-app-surface-deep px-3 py-2 text-sm text-app-text outline-none focus:border-app-gold"
+                      onBlur={(e) => {
+                        const next = e.target.value.trim();
+                        if (next && next !== c.label) {
+                          void handleRename(c.kind, c.key, next);
+                          flash(`«${next}» oppdatert ✔`);
+                        }
+                      }}
+                      className="min-w-0 flex-1 rounded-lg border border-app-border/15 bg-app-surface-deep px-3 py-2 text-sm text-app-text outline-none focus:border-app-gold"
                     />
                     <button
+                      type="button"
                       onClick={() => handleToggleActive(c)}
-                      className="rounded-lg px-2 py-2 text-sm text-app-pain-soft hover:bg-app-pain-soft/15"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sm text-app-pain-soft hover:bg-app-pain-soft/15"
                       aria-label={`Fjern ${c.label}`}
                       title="Fjern fra valgene (historikk beholdes)"
                     >

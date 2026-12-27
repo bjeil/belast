@@ -43,6 +43,28 @@ function makeUuid(): string {
 }
 
 /**
+ * Deterministisk UUID-format fra vilkårlig nøkkel (ren JS, synkron).
+ * Brukes ved import av eldre v1–v3 backups slik at gjentatt import ikke gir duplikater.
+ */
+export function deterministicUuid(seed: string): string {
+  const hash = (s: string, init: number): number => {
+    let h = init >>> 0;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h >>> 0;
+  };
+  const h1 = hash(seed, 0x811c9dc5).toString(16).padStart(8, '0');
+  const h2 = hash(seed + ':2', 0x9e3779b9).toString(16).padStart(8, '0');
+  const h3 = hash(seed + ':3', 0x85ebca6b).toString(16).padStart(8, '0');
+  const h4 = hash(seed + ':4', 0xc2b2ae35).toString(16).padStart(8, '0');
+  const hex = `${h1}${h2}${h3}${h4}`;
+  const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/**
  * TypeScript-speil av Postgres-funksjonen `belast.split_day_activities`.
  * Brukes til import av eldre v1–v3 JSON-backups og enhetstesting av migreringsreglene.
  */

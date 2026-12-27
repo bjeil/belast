@@ -5,9 +5,7 @@ import {
   getAllV2Data,
   getConflicts,
   getSettings,
-  saveDailyEntry,
-  saveInjury,
-  saveSession,
+  importBackupBulk,
   saveSettings,
   type ConflictRow
 } from '../lib/db';
@@ -17,35 +15,54 @@ import {
   saveCategoryRow,
   seedDefaultCategories
 } from '../lib/categories';
+import { getPlayerName, updatePassword, updatePlayerName } from '../lib/auth';
+import { deriveMissingStartDate } from '../lib/completeness';
 import { exportBackup, exportCsv, parseBackup } from '../lib/export';
 import { formatBuildTime } from '../lib/dates';
 import { syncManager, type SyncState } from '../lib/sync';
 import { Card, CardTitle } from '../components/ui';
-import type { Category, V2Data } from '../lib/types';
+import type { AppSettings, Category, V2Data } from '../lib/types';
 import CategoriesEditor from './CategoriesEditor';
 import SharePanel from './SharePanel';
 
 interface SettingsProps {
   onThemeChanged: () => void;
+  onPlayerNameChanged?: () => void;
+  refreshKey?: number;
+  focusSection?: 'share';
+  onFocusHandled?: () => void;
 }
 
-export default function Settings({ onThemeChanged }: SettingsProps) {
+export default function Settings({
+  onThemeChanged,
+  onPlayerNameChanged,
+  refreshKey = 0,
+  focusSection,
+  onFocusHandled
+}: SettingsProps) {
   const [msg, setMsg] = useState('');
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [settings, setSettings] = useState<AppSettings>({ theme: 'dark' });
   const [v2Data, setV2Data] = useState<V2Data>({ sessions: [], injuries: [], dailyEntries: [] });
   const [categories, setCategories] = useState<Category[]>([]);
   const [confirmWipe, setConfirmWipe] = useState(false);
   const [confirmCloudWipe, setConfirmCloudWipe] = useState(false);
+  const [confirmFullGdprWipe, setConfirmFullGdprWipe] = useState(false);
   const [conflicts, setConflicts] = useState<ConflictRow[]>([]);
   const [syncState, setSyncState] = useState<SyncState>(syncManager.getState());
   const [busy, setBusy] = useState(false);
+  const [profileName, setProfileName] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newPasswordConfirm, setNewPasswordConfirm] = useState('');
+  const [accountMsg, setAccountMsg] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const shareSectionRef = useRef<HTMLDivElement>(null);
 
   const sessionCount = v2Data.sessions.length;
   const dailyCount = v2Data.dailyEntries.length;
+  const derivedStartDate = deriveMissingStartDate(v2Data, settings.missingDayStartDate);
 
   const refresh = async () => {
-    const [data, cats, settings, conflictRows] = await Promise.all([
+    const [data, cats, loadedSettings, conflictRows] = await Promise.all([
       getAllV2Data(),
       getAllCategories(),
       getSettings(),
@@ -53,45 +70,105 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
     ]);
     setV2Data(data);
     setCategories(cats);
-    setTheme(settings.theme);
+    setSettings(loadedSettings);
     setConflicts(conflictRows);
   };
 
   useEffect(() => {
     void refresh();
+  }, [refreshKey]);
+
+  useEffect(() => {
+    void getPlayerName().then(setProfileName);
     const unsub = syncManager.subscribe(setSyncState);
     return unsub;
   }, []);
+
+  useEffect(() => {
+    if (focusSection === 'share' && shareSectionRef.current) {
+      shareSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      onFocusHandled?.();
+    }
+  }, [focusSection, onFocusHandled]);
 
   const flash = (m: string) => {
     setMsg(m);
     setTimeout(() => setMsg(''), 3500);
   };
 
+  const flashAccount = (m: string) => {
+    setAccountMsg(m);
+    setTimeout(() => setAccountMsg(''), 3500);
+  };
+
   const toggleTheme = async () => {
-    const next = theme === 'dark' ? 'light' : 'dark';
-    setTheme(next);
-    await saveSettings({ theme: next });
+    const next: AppSettings = { ...settings, theme: settings.theme === 'dark' ? 'light' : 'dark' };
+    setSettings(next);
+    await saveSettings(next);
     onThemeChanged();
   };
 
+  const saveMissingStartDate = async (value: string) => {
+    const next: AppSettings = {
+      ...settings,
+      missingDayStartDate: value || undefined
+    };
+    setSettings(next);
+    await saveSettings(next);
+    flash(value ? `Startdato satt til ${value} ✔` : 'Startdato tilbakestilt til første loggede dag ✔');
+  };
+
+  const handleSaveProfileName = async () => {
+    setBusy(true);
+    try {
+      await updatePlayerName(profileName);
+      onPlayerNameChanged?.();
+      flashAccount('Visningsnavn oppdatert ✔');
+    } catch (e) {
+      flashAccount(e instanceof Error ? e.message : 'Kunne ikke oppdatere navn');
+    }
+    setBusy(false);
+  };
+
+  const handleChangePassword = async () => {
+    if (newPassword.length < 8) {
+      flashAccount('Passordet må være minst 8 tegn.');
+      return;
+    }
+    if (newPassword !== newPasswordConfirm) {
+      flashAccount('Passordene er ikke like.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await updatePassword(newPassword);
+      setNewPassword('');
+      setNewPasswordConfirm('');
+      flashAccount('Passord oppdatert ✔');
+    } catch (e) {
+      flashAccount(e instanceof Error ? e.message : 'Kunne ikke endre passord');
+    }
+    setBusy(false);
+  };
+
   const doExportBackup = async () => {
-    const [data, categories] = await Promise.all([getAllV2Data(), getAllCategories()]);
-    exportBackup(data, categories);
+    const [data, cats] = await Promise.all([getAllV2Data(), getAllCategories()]);
+    exportBackup(data, cats);
     flash('Backup lastet ned ✔');
   };
 
   const doExportCsv = async () => {
-    const [data, categories] = await Promise.all([getAllV2Data(), getAllCategories()]);
-    exportCsv(data, categories);
+    const [data, cats] = await Promise.all([getAllV2Data(), getAllCategories()]);
+    exportCsv(data, cats);
     flash('CSV lastet ned ✔');
   };
 
   const doExportCloud = async () => {
     setBusy(true);
     try {
-      const { sessions, injuries, dailyEntries, categories } = await syncManager.exportCloudData();
-      exportBackup({ sessions, injuries, dailyEntries }, categories);
+      const { sessions, injuries, dailyEntries, categories: cloudCats } =
+        await syncManager.exportCloudData();
+      exportBackup({ sessions, injuries, dailyEntries }, cloudCats);
       flash(`Eksportert ${sessions.length} økter og ${dailyEntries.length} dager fra skyen ✔`);
     } catch (e) {
       flash(e instanceof Error ? e.message : 'Eksport fra sky feilet');
@@ -105,15 +182,11 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
     if (!file) return;
     try {
       const backup = parseBackup(await file.text());
-      for (const s of backup.sessions) {
-        await saveSession(s);
-      }
-      for (const inj of backup.injuries) {
-        await saveInjury(inj);
-      }
-      for (const d of backup.dailyEntries) {
-        await saveDailyEntry(d);
-      }
+      await importBackupBulk({
+        sessions: backup.sessions,
+        injuries: backup.injuries,
+        dailyEntries: backup.dailyEntries
+      });
       if (backup.categories && backup.categories.length > 0) {
         await seedDefaultCategories();
         for (const c of backup.categories) {
@@ -125,8 +198,12 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
       flash(
         `Importert ${backup.sessions.length} økter og ${backup.dailyEntries.length} dager ✔ (synkroniseres)`
       );
-    } catch {
-      flash('Kunne ikke lese backup-filen. Sjekk at det er riktig fil.');
+    } catch (err) {
+      flash(
+        err instanceof Error
+          ? `Kunne ikke importere: ${err.message}`
+          : 'Kunne ikke lese backup-filen. Sjekk at det er riktig fil.'
+      );
     }
   };
 
@@ -157,7 +234,7 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
     flash('Alle lokale data er slettet');
   };
 
-  const wipeCloud = async () => {
+  const wipeCloudV2 = async () => {
     setBusy(true);
     try {
       await syncManager.deleteAllCloudData();
@@ -173,6 +250,22 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
     setBusy(false);
   };
 
+  const wipeCloudAllGdpr = async () => {
+    setBusy(true);
+    try {
+      await syncManager.deleteAllCloudDataIncludingArchive();
+      await clearAllV2Data();
+      await clearAllCategories();
+      await seedDefaultCategories();
+      await refresh();
+      setConfirmFullGdprWipe(false);
+      flash('Alle data (inkl. gammelt arkiv og historikk) er slettet permanent ✔');
+    } catch (e) {
+      flash(e instanceof Error ? e.message : 'Full sletting i sky feilet');
+    }
+    setBusy(false);
+  };
+
   const lastSyncText = syncState.lastSyncAt
     ? new Date(syncState.lastSyncAt).toLocaleString('nb-NO')
     : 'Aldri';
@@ -181,7 +274,72 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
     <div className="space-y-4">
       <CategoriesEditor />
 
-      <Card>
+      <Card className="no-print">
+        <CardTitle>Konto og profil</CardTitle>
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <label
+              htmlFor="settings-player-name"
+              className="block text-xs font-semibold uppercase tracking-wider text-app-text/60"
+            >
+              Visningsnavn (spiller)
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="settings-player-name"
+                type="text"
+                value={profileName}
+                onChange={(e) => setProfileName(e.target.value)}
+                placeholder="F.eks. Ola"
+                className="input-field flex-1 py-2 text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => void handleSaveProfileName()}
+                disabled={busy}
+                className="btn-ghost px-3 py-2 text-sm"
+              >
+                Lagre
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2 border-t border-app-border/10 pt-3">
+            <p className="text-xs font-semibold uppercase tracking-wider text-app-text/60">
+              Endre passord
+            </p>
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Nytt passord (minst 8 tegn)"
+              aria-label="Nytt passord"
+              className="input-field py-2 text-sm"
+            />
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={newPasswordConfirm}
+              onChange={(e) => setNewPasswordConfirm(e.target.value)}
+              placeholder="Bekreft nytt passord"
+              aria-label="Bekreft nytt passord"
+              className="input-field py-2 text-sm"
+            />
+            <button
+              type="button"
+              onClick={() => void handleChangePassword()}
+              disabled={busy || !newPassword}
+              className="btn-ghost w-full text-sm"
+            >
+              Oppdater passord
+            </button>
+          </div>
+          {accountMsg && <p className="text-xs font-medium text-app-gold">{accountMsg}</p>}
+        </div>
+      </Card>
+
+      <Card className="no-print">
         <CardTitle>Synkronisering (sky)</CardTitle>
         <div className="space-y-2 text-sm text-app-text/70">
           <p>
@@ -214,7 +372,7 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
       </Card>
 
       {conflicts.length > 0 && (
-        <Card>
+        <Card className="no-print">
           <CardTitle className="text-amber-500 dark:text-amber-400">
             Synkroniseringskonflikter ({conflicts.length})
           </CardTitle>
@@ -246,16 +404,53 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
         </Card>
       )}
 
-      <Card>
-        <CardTitle>Utseende</CardTitle>
-        <button onClick={toggleTheme} className="btn-ghost w-full">
-          {theme === 'dark' ? '☀️ Bytt til lyst tema' : '🌙 Bytt til mørkt tema'}
-        </button>
+      <Card className="no-print">
+        <CardTitle>Utseende og kalender</CardTitle>
+        <div className="space-y-4">
+          <button onClick={toggleTheme} className="btn-ghost w-full">
+            {settings.theme === 'dark' ? '☀️ Bytt til lyst tema' : '🌙 Bytt til mørkt tema'}
+          </button>
+          <div className="border-t border-app-border/10 pt-3">
+            <label
+              htmlFor="missing-start-date"
+              className="mb-1 block text-xs font-semibold uppercase tracking-wider text-app-text/60"
+            >
+              Startdato for manglende dager
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="missing-start-date"
+                type="date"
+                value={settings.missingDayStartDate ?? ''}
+                onChange={(e) => void saveMissingStartDate(e.target.value)}
+                className="input-field flex-1 py-2 text-sm"
+              />
+              {settings.missingDayStartDate && (
+                <button
+                  type="button"
+                  onClick={() => void saveMissingStartDate('')}
+                  className="btn-ghost px-3 py-2 text-xs"
+                >
+                  Auto
+                </button>
+              )}
+            </div>
+            <p className="mt-1 text-[11px] text-app-text/50">
+              {settings.missingDayStartDate
+                ? `Bruker valgt startdato (${settings.missingDayStartDate}).`
+                : derivedStartDate
+                  ? `Automatisk: første loggede dag (${derivedStartDate}).`
+                  : 'Automatisk: ingen dager markeres som manglende før første registrering.'}
+            </p>
+          </div>
+        </div>
       </Card>
 
-      <SharePanel data={v2Data} categories={categories} onFlash={flash} />
+      <div ref={shareSectionRef} id="share-panel">
+        <SharePanel data={v2Data} categories={categories} onFlash={flash} />
+      </div>
 
-      <Card>
+      <Card className="no-print">
         <CardTitle>Data og sikkerhetskopi</CardTitle>
         <p className="mb-3 text-sm text-app-text/65">
           {sessionCount} økter og {dailyCount} dagsregistreringer lokalt. Last ned backup jevnlig – spesielt før du bytter telefon.
@@ -282,14 +477,14 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
           />
         </div>
         <p className="mt-3 text-xs text-app-text/50">
-          Støtter v4-backups og eldre v1–v3-backups (splittes automatisk etter migreringsreglene).
+          Støtter v4-backups og eldre v1–v3-backups (valideres og splittes deterministisk uten duplikater).
         </p>
         <p className="mt-1.5 text-xs text-app-text/50">
           Merk: CSV- og JSON-eksporter inneholder trenings- og helseopplysninger — oppbevar filene trygt og bruk «Del med trener / fysioterapeut» over for delt visning.
         </p>
       </Card>
 
-      <Card>
+      <Card className="no-print">
         <CardTitle className="text-app-pain-soft">Faresone</CardTitle>
         {confirmWipe ? (
           <div className="space-y-2">
@@ -314,10 +509,26 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
               Gamle <code>day_entries</code>-data i arkivet beholdes.
             </p>
             <div className="flex gap-2">
-              <button onClick={wipeCloud} className="btn-ghost flex-1 border-app-pain-soft/60 text-app-pain-soft" disabled={busy}>
-                Ja, slett alt overalt
+              <button onClick={wipeCloudV2} className="btn-ghost flex-1 border-app-pain-soft/60 text-app-pain-soft" disabled={busy}>
+                Ja, slett v2-data
               </button>
               <button onClick={() => setConfirmCloudWipe(false)} className="btn-ghost flex-1">
+                Avbryt
+              </button>
+            </div>
+          </div>
+        ) : confirmFullGdprWipe ? (
+          <div className="space-y-2">
+            <p className="text-sm text-app-text/75">
+              <strong>GDPR art. 17:</strong> Dette sletter <strong>ALT permanent</strong> i skyen
+              og lokalt — inkludert gammelt <code>day_entries</code>-arkiv, <code>week_plans</code>{' '}
+              og all historikk. Kan ikke angres.
+            </p>
+            <div className="flex gap-2">
+              <button onClick={wipeCloudAllGdpr} className="btn-ghost flex-1 border-app-pain-soft/60 bg-app-pain-soft/15 text-app-pain-soft" disabled={busy}>
+                Ja, slett alt (GDPR)
+              </button>
+              <button onClick={() => setConfirmFullGdprWipe(false)} className="btn-ghost flex-1">
                 Avbryt
               </button>
             </div>
@@ -334,7 +545,13 @@ export default function Settings({ onThemeChanged }: SettingsProps) {
               onClick={() => setConfirmCloudWipe(true)}
               className="btn-ghost w-full border-app-pain-soft/60 text-app-pain-soft"
             >
-              ☁️🗑️ Slett ALLE v2-data (lokalt + sky)
+              ☁️🗑️ Slett v2-data (behold v1-arkiv)
+            </button>
+            <button
+              onClick={() => setConfirmFullGdprWipe(true)}
+              className="btn-ghost w-full border-app-pain-soft text-app-pain-soft"
+            >
+              ⚠️ Slett ALLE data inkl. arkiv (GDPR)
             </button>
           </div>
         )}

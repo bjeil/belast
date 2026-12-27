@@ -5,8 +5,10 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
  * Row Level Security (RLS), som kun slipper inn autentiserte brukere med egne rader.
  */
 
-const SUPABASE_URL = 'https://afhwprvvkmsdqhlhppkj.supabase.co';
-const SUPABASE_ANON_KEY = 'sb_publishable_FSiz0YPwRVRQdqhQkfrsMw_ET6lO6u1';
+const SUPABASE_URL =
+  import.meta.env.VITE_SUPABASE_URL || 'https://afhwprvvkmsdqhlhppkj.supabase.co';
+const SUPABASE_ANON_KEY =
+  import.meta.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_FSiz0YPwRVRQdqhQkfrsMw_ET6lO6u1';
 
 export const supabase: SupabaseClient<any, 'belast', 'belast'> = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   db: {

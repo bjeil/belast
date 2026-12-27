@@ -5,11 +5,13 @@ import {
   activityRpeSummaries,
   acwrZoneAU,
   computeAUACWR,
+  computeMonotonyAndStrain,
   computeReadiness,
   consecutiveHighPainDays,
   dailyStats30Series,
   formatDurationHM,
   hoursTrainedLast7Days,
+  injuryTrendsByBodyPart,
   painByBodyPart,
   rpeByActivitySeries,
   sessionLoadAU,
@@ -368,5 +370,73 @@ describe('hoursTrainedLast7Days, rpeByActivitySeries, painByBodyPart & dailyStat
   it('weekStartISO følger norsk uke (mandag–søndag)', () => {
     expect(weekStartISO('2025-06-15')).toBe('2025-06-09');
     expect(weekStartISO('2025-06-16')).toBe('2025-06-16');
+  });
+
+  it('ACWR krever minst 21 dagers historikk og ekskluderer tom dag i dag', () => {
+    const shortHistory = [
+      session(iso(1), { rpe: 8, durationMin: 90 }),
+      session(iso(10), { rpe: 6, durationMin: 60 })
+    ];
+    const shortRes = computeAUACWR(shortHistory, NOW);
+    expect(shortRes.insufficientHistory).toBe(true);
+    expect(shortRes.ratio).toBeNull();
+    expect(shortRes.zone).toBe('unknown');
+
+    const withTodayEmpty = [
+      session(iso(1), { rpe: 6, durationMin: 60 }),
+      ...[8, 15, 22, 29].map((off) => session(iso(off), { rpe: 6, durationMin: 60 }))
+    ];
+    const morning = computeAUACWR(withTodayEmpty, NOW);
+    expect(morning.insufficientHistory).toBe(false);
+    expect(morning.acute).toBe(360);
+    expect(morning.chronic).toBe(360);
+    expect(morning.ratio).toBeCloseTo(1.0);
+  });
+
+  it('computeReadiness inkluderer søvnlengde (sleepHours) i søvnstatus', () => {
+    const lowHours = computeReadiness(
+      v2({
+        dailyEntries: [daily(iso(0), { sleepScore: 8, sleepHours: 5, nutritionScore: 8 })]
+      }),
+      NOW
+    );
+    expect(lowHours.sleep.status).toBe('red');
+    expect(lowHours.sleep.avgHours7d).toBe(5);
+    expect(lowHours.level).toBe(2);
+    expect(lowHours.reasons.some((r) => r.includes('Lite søvn'))).toBe(true);
+
+    const goodHours = computeReadiness(
+      v2({
+        dailyEntries: [daily(iso(0), { sleepScore: 8, sleepHours: 9, nutritionScore: 8 })]
+      }),
+      NOW
+    );
+    expect(goodHours.sleep.status).toBe('green');
+    expect(goodHours.sleep.detail).toContain('9.0 t');
+  });
+
+  it('computeMonotonyAndStrain og injuryTrendsByBodyPart fungerer riktig', () => {
+    const variedSessions = [
+      session(iso(1), { rpe: 9, durationMin: 90 }),
+      session(iso(3), { rpe: 6, durationMin: 60 }),
+      session(iso(5), { rpe: 4, durationMin: 45 })
+    ];
+    const ms = computeMonotonyAndStrain(variedSessions, NOW);
+    expect(ms.weeklyLoadAU).toBe(810 + 360 + 180);
+    expect(ms.monotony).not.toBeNull();
+    expect(ms.strain).not.toBeNull();
+    expect(ms.level).toBe('low');
+
+    const trends = injuryTrendsByBodyPart(
+      [
+        injury(iso(5), { bodyPart: 'kne', pain: 3 }),
+        injury(iso(2), { bodyPart: 'kne', pain: 6 }),
+        injury(iso(1), { bodyPart: 'fot', pain: 4 })
+      ],
+      30,
+      NOW
+    );
+    expect(trends[0].bodyPart).toBe('fot');
+    expect(trends[1]).toMatchObject({ bodyPart: 'kne', trend: 'up', latestPain: 6, maxPain: 6, count: 2 });
   });
 });

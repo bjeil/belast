@@ -365,6 +365,15 @@ export default function SharePanel({ data, categories, onFlash }: SharePanelProp
             </div>
           </div>
         )}
+        <div className="no-print border-t border-app-border/15 pt-3">
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="btn-ghost w-full text-xs"
+          >
+            🖨️ Skriv ut / lagre sammendrag som PDF
+          </button>
+        </div>
       </div>
     </Card>
   );

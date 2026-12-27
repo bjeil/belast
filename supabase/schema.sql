@@ -8,15 +8,18 @@
 -- "Exposed schemas" → legg til `belast`.
 -- ============================================================================
 
--- 0. Skjema + tilganger for PostgREST (anon/authenticated)
+-- 0. Skjema + tilganger for PostgREST (kun authenticated / service_role — aldri anon)
 create schema if not exists belast;
-grant usage on schema belast to anon, authenticated, service_role;
-grant select, insert, update, delete on all tables in schema belast to anon, authenticated;
-grant execute on all functions in schema belast to anon, authenticated;
+grant usage on schema belast to authenticated, service_role;
+revoke all on all tables in schema belast from anon;
+revoke all on all functions in schema belast from anon;
+grant select, insert, update, delete on all tables in schema belast to authenticated;
 alter default privileges in schema belast
-  grant select, insert, update, delete on tables to anon, authenticated;
+  revoke select, insert, update, delete on tables from anon;
 alter default privileges in schema belast
-  grant execute on functions to anon, authenticated;
+  revoke execute on functions from anon;
+alter default privileges in schema belast
+  grant select, insert, update, delete on tables to authenticated;
 
 -- 1. Hovedtabell: én rad per dag per bruker.
 --    Appen forholder seg kun til denne "aktive" tabellen.
@@ -122,23 +125,24 @@ alter table belast.day_entries enable row level security;
 
 drop policy if exists "Brukere ser egne rader" on belast.day_entries;
 create policy "Brukere ser egne rader"
-  on belast.day_entries for select
-  using (auth.uid() = user_id);
+  on belast.day_entries for select to authenticated
+  using ((select auth.uid()) = user_id);
 
 drop policy if exists "Brukere skriver egne rader" on belast.day_entries;
 create policy "Brukere skriver egne rader"
-  on belast.day_entries for insert
-  with check (auth.uid() = user_id);
+  on belast.day_entries for insert to authenticated
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "Brukere oppdaterer egne rader" on belast.day_entries;
 create policy "Brukere oppdaterer egne rader"
-  on belast.day_entries for update
-  using (auth.uid() = user_id);
+  on belast.day_entries for update to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "Brukere sletter egne rader" on belast.day_entries;
 create policy "Brukere sletter egne rader"
-  on belast.day_entries for delete
-  using (auth.uid() = user_id);
+  on belast.day_entries for delete to authenticated
+  using ((select auth.uid()) = user_id);
 
 -- RLS for kategorier (samme mønster)
 alter table belast.categories enable row level security;
@@ -148,43 +152,45 @@ alter table belast.week_plans enable row level security;
 
 drop policy if exists "Brukere ser egne planer" on belast.week_plans;
 create policy "Brukere ser egne planer"
-  on belast.week_plans for select
-  using (auth.uid() = user_id);
+  on belast.week_plans for select to authenticated
+  using ((select auth.uid()) = user_id);
 
 drop policy if exists "Brukere skriver egne planer" on belast.week_plans;
 create policy "Brukere skriver egne planer"
-  on belast.week_plans for insert
-  with check (auth.uid() = user_id);
+  on belast.week_plans for insert to authenticated
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "Brukere oppdaterer egne planer" on belast.week_plans;
 create policy "Brukere oppdaterer egne planer"
-  on belast.week_plans for update
-  using (auth.uid() = user_id);
+  on belast.week_plans for update to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "Brukere sletter egne planer" on belast.week_plans;
 create policy "Brukere sletter egne planer"
-  on belast.week_plans for delete
-  using (auth.uid() = user_id);
+  on belast.week_plans for delete to authenticated
+  using ((select auth.uid()) = user_id);
 
 drop policy if exists "Brukere ser egne kategorier" on belast.categories;
 create policy "Brukere ser egne kategorier"
-  on belast.categories for select
-  using (auth.uid() = user_id);
+  on belast.categories for select to authenticated
+  using ((select auth.uid()) = user_id);
 
 drop policy if exists "Brukere skriver egne kategorier" on belast.categories;
 create policy "Brukere skriver egne kategorier"
-  on belast.categories for insert
-  with check (auth.uid() = user_id);
+  on belast.categories for insert to authenticated
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "Brukere oppdaterer egne kategorier" on belast.categories;
 create policy "Brukere oppdaterer egne kategorier"
-  on belast.categories for update
-  using (auth.uid() = user_id);
+  on belast.categories for update to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "Brukere sletter egne kategorier" on belast.categories;
 create policy "Brukere sletter egne kategorier"
-  on belast.categories for delete
-  using (auth.uid() = user_id);
+  on belast.categories for delete to authenticated
+  using ((select auth.uid()) = user_id);
 
 -- 4. Realtime: appen får beskjed når data endres på en annen enhet.
 --    (Idempotent: sjekker først om tabellen allerede er med i publikasjonen,
@@ -271,10 +277,16 @@ create index if not exists week_plans_history_user_idx
 create or replace function belast.set_valid_from()
 returns trigger
 language plpgsql
+set search_path = ''
 as $$
 begin
-  if new.valid_from is null then
-    new.valid_from := coalesce(new.updated_at, now());
+  if tg_op = 'INSERT' then
+    new.valid_from := coalesce(new.valid_from, new.updated_at, now());
+  elsif tg_op = 'UPDATE' then
+    if new.valid_from is null
+       or (new.valid_from = old.valid_from and new.updated_at is distinct from old.updated_at) then
+      new.valid_from := coalesce(new.updated_at, now());
+    end if;
   end if;
   return new;
 end $$;
@@ -300,12 +312,14 @@ create or replace function belast.archive_row_version()
 returns trigger
 language plpgsql
 security definer
+set search_path = ''
 as $$
 declare
-  v_valid_to timestamptz := coalesce(new.updated_at, now());
+  v_valid_to timestamptz := case when tg_op = 'DELETE' then now() else coalesce(new.updated_at, now()) end;
 begin
+  if tg_op = 'INSERT' then return new; end if;
+
   if tg_table_name = 'day_entries' then
-    if tg_op = 'INSERT' then return new; end if;
     insert into belast.day_entries_history
       (id, user_id, date, activities, load, duration_min, sleep_score,
        nutrition_score, note, pains, updated_at, deleted, valid_from, valid_to)
@@ -314,19 +328,36 @@ begin
        old.sleep_score, old.nutrition_score, old.note, old.pains, old.updated_at,
        old.deleted, old.valid_from, v_valid_to);
   elsif tg_table_name = 'categories' then
-    if tg_op = 'INSERT' then return new; end if;
     insert into belast.categories_history
       (id, user_id, kind, key, label, sort_order, active, updated_at, valid_from, valid_to)
     values
       (old.id, old.user_id, old.kind, old.key, old.label, old.sort_order,
        old.active, old.updated_at, old.valid_from, v_valid_to);
   elsif tg_table_name = 'week_plans' then
-    if tg_op = 'INSERT' then return new; end if;
     insert into belast.week_plans_history
       (id, user_id, name, favorite, days, updated_at, deleted, valid_from, valid_to)
     values
       (old.id, old.user_id, old.name, old.favorite, old.days, old.updated_at,
        old.deleted, old.valid_from, v_valid_to);
+  elsif tg_table_name = 'sessions' then
+    insert into belast.sessions_history
+      (id, user_id, date, activity, rpe, duration_min, note, updated_at, deleted, valid_from, valid_to)
+    values
+      (old.id, old.user_id, old.date, old.activity, old.rpe, old.duration_min,
+       old.note, old.updated_at, old.deleted, old.valid_from, v_valid_to);
+  elsif tg_table_name = 'injuries' then
+    insert into belast.injuries_history
+      (id, user_id, date, body_part, pain, note, updated_at, deleted, valid_from, valid_to)
+    values
+      (old.id, old.user_id, old.date, old.body_part, old.pain, old.note,
+       old.updated_at, old.deleted, old.valid_from, v_valid_to);
+  elsif tg_table_name = 'daily_entries' then
+    insert into belast.daily_entries_history
+      (id, user_id, date, sleep_score, sleep_hours, nutrition_score, rest_day, note,
+       updated_at, deleted, valid_from, valid_to)
+    values
+      (old.id, old.user_id, old.date, old.sleep_score, old.sleep_hours, old.nutrition_score,
+       old.rest_day, old.note, old.updated_at, old.deleted, old.valid_from, v_valid_to);
   end if;
 
   if tg_op = 'DELETE' then return old; end if;
@@ -348,56 +379,33 @@ create trigger week_plans_archive
   after insert or update or delete on belast.week_plans
   for each row execute function belast.archive_row_version();
 
--- RLS for historikktabeller: brukere ser kun egen historikk.
--- Appen skriver aldri til historikken — kun trigger-funksjonen gjør det
--- (security definer), så INSERT-policy med check (true) er trygt.
+-- RLS for historikktabeller: brukere har kun lesetilgang (SELECT).
+-- Kun trigger-funksjonen (security definer) skriver til historikken.
 alter table belast.day_entries_history enable row level security;
 alter table belast.categories_history  enable row level security;
 alter table belast.week_plans_history  enable row level security;
 
+drop policy if exists "System skriver historikk (dager)" on belast.day_entries_history;
+drop policy if exists "System skriver historikk (kategorier)" on belast.categories_history;
+drop policy if exists "System skriver historikk (planer)" on belast.week_plans_history;
+
 drop policy if exists "Brukere ser egen historikk (dager)" on belast.day_entries_history;
 create policy "Brukere ser egen historikk (dager)"
-  on belast.day_entries_history for select
-  using (auth.uid() = user_id);
+  on belast.day_entries_history for select to authenticated
+  using ((select auth.uid()) = user_id);
 
 drop policy if exists "Brukere ser egen historikk (kategorier)" on belast.categories_history;
 create policy "Brukere ser egen historikk (kategorier)"
-  on belast.categories_history for select
-  using (auth.uid() = user_id);
+  on belast.categories_history for select to authenticated
+  using ((select auth.uid()) = user_id);
 
 drop policy if exists "Brukere ser egen historikk (planer)" on belast.week_plans_history;
 create policy "Brukere ser egen historikk (planer)"
-  on belast.week_plans_history for select
-  using (auth.uid() = user_id);
+  on belast.week_plans_history for select to authenticated
+  using ((select auth.uid()) = user_id);
 
-drop policy if exists "System skriver historikk (dager)" on belast.day_entries_history;
-create policy "System skriver historikk (dager)"
-  on belast.day_entries_history for insert
-  with check (true);
-
-drop policy if exists "System skriver historikk (kategorier)" on belast.categories_history;
-create policy "System skriver historikk (kategorier)"
-  on belast.categories_history for insert
-  with check (true);
-
-drop policy if exists "System skriver historikk (planer)" on belast.week_plans_history;
-create policy "System skriver historikk (planer)"
-  on belast.week_plans_history for insert
-  with check (true);
-
--- 6. Hjelpefunksjon: slett ALLE data (aktiv + historikk) for innlogget bruker (GDPR art. 17)
-create or replace function belast.delete_all_my_data()
-returns void
-language sql
-security definer
-as $$
-  delete from belast.day_entries        where user_id = auth.uid();
-  delete from belast.day_entries_history where user_id = auth.uid();
-  delete from belast.categories          where user_id = auth.uid();
-  delete from belast.categories_history  where user_id = auth.uid();
-  delete from belast.week_plans        where user_id = auth.uid();
-  delete from belast.week_plans_history  where user_id = auth.uid();
-$$;
+revoke all on belast.day_entries_history, belast.categories_history, belast.week_plans_history from anon, authenticated;
+grant select on belast.day_entries_history, belast.categories_history, belast.week_plans_history to authenticated;
 
 -- ============================================================================
 -- 7. Belast v2.0 tabeller (se også supabase/migrations/005_v2_tables.sql)
@@ -504,8 +512,197 @@ create table if not exists belast.daily_entries_history (
 create index if not exists daily_entries_history_user_date_idx
   on belast.daily_entries_history (user_id, date, valid_from);
 
--- Full oppsett av v2-triggere, RLS, realtime og delete_all_my_v2_data()
--- finnes i supabase/migrations/005_v2_tables.sql.
+-- v2-triggere
+drop trigger if exists sessions_valid_from on belast.sessions;
+create trigger sessions_valid_from
+  before insert or update on belast.sessions
+  for each row execute function belast.set_valid_from();
+
+drop trigger if exists injuries_valid_from on belast.injuries;
+create trigger injuries_valid_from
+  before insert or update on belast.injuries
+  for each row execute function belast.set_valid_from();
+
+drop trigger if exists daily_entries_valid_from on belast.daily_entries;
+create trigger daily_entries_valid_from
+  before insert or update on belast.daily_entries
+  for each row execute function belast.set_valid_from();
+
+drop trigger if exists sessions_archive on belast.sessions;
+create trigger sessions_archive
+  after insert or update or delete on belast.sessions
+  for each row execute function belast.archive_row_version();
+
+drop trigger if exists injuries_archive on belast.injuries;
+create trigger injuries_archive
+  after insert or update or delete on belast.injuries
+  for each row execute function belast.archive_row_version();
+
+drop trigger if exists daily_entries_archive on belast.daily_entries;
+create trigger daily_entries_archive
+  after insert or update or delete on belast.daily_entries
+  for each row execute function belast.archive_row_version();
+
+-- v2 Row Level Security
+alter table belast.sessions enable row level security;
+alter table belast.injuries enable row level security;
+alter table belast.daily_entries enable row level security;
+alter table belast.sessions_history enable row level security;
+alter table belast.injuries_history enable row level security;
+alter table belast.daily_entries_history enable row level security;
+
+drop policy if exists "Brukere ser egne økter" on belast.sessions;
+create policy "Brukere ser egne økter"
+  on belast.sessions for select to authenticated
+  using ((select auth.uid()) = user_id);
+drop policy if exists "Brukere skriver egne økter" on belast.sessions;
+create policy "Brukere skriver egne økter"
+  on belast.sessions for insert to authenticated
+  with check ((select auth.uid()) = user_id);
+drop policy if exists "Brukere oppdaterer egne økter" on belast.sessions;
+create policy "Brukere oppdaterer egne økter"
+  on belast.sessions for update to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+drop policy if exists "Brukere sletter egne økter" on belast.sessions;
+create policy "Brukere sletter egne økter"
+  on belast.sessions for delete to authenticated
+  using ((select auth.uid()) = user_id);
+
+drop policy if exists "Brukere ser egne skader" on belast.injuries;
+create policy "Brukere ser egne skader"
+  on belast.injuries for select to authenticated
+  using ((select auth.uid()) = user_id);
+drop policy if exists "Brukere skriver egne skader" on belast.injuries;
+create policy "Brukere skriver egne skader"
+  on belast.injuries for insert to authenticated
+  with check ((select auth.uid()) = user_id);
+drop policy if exists "Brukere oppdaterer egne skader" on belast.injuries;
+create policy "Brukere oppdaterer egne skader"
+  on belast.injuries for update to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+drop policy if exists "Brukere sletter egne skader" on belast.injuries;
+create policy "Brukere sletter egne skader"
+  on belast.injuries for delete to authenticated
+  using ((select auth.uid()) = user_id);
+
+drop policy if exists "Brukere ser egne dagsregistreringer" on belast.daily_entries;
+create policy "Brukere ser egne dagsregistreringer"
+  on belast.daily_entries for select to authenticated
+  using ((select auth.uid()) = user_id);
+drop policy if exists "Brukere skriver egne dagsregistreringer" on belast.daily_entries;
+create policy "Brukere skriver egne dagsregistreringer"
+  on belast.daily_entries for insert to authenticated
+  with check ((select auth.uid()) = user_id);
+drop policy if exists "Brukere oppdaterer egne dagsregistreringer" on belast.daily_entries;
+create policy "Brukere oppdaterer egne dagsregistreringer"
+  on belast.daily_entries for update to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+drop policy if exists "Brukere sletter egne dagsregistreringer" on belast.daily_entries;
+create policy "Brukere sletter egne dagsregistreringer"
+  on belast.daily_entries for delete to authenticated
+  using ((select auth.uid()) = user_id);
+
+drop policy if exists "Brukere ser egen historikk (økter)" on belast.sessions_history;
+create policy "Brukere ser egen historikk (økter)"
+  on belast.sessions_history for select to authenticated
+  using ((select auth.uid()) = user_id);
+drop policy if exists "Brukere ser egen historikk (skader)" on belast.injuries_history;
+create policy "Brukere ser egen historikk (skader)"
+  on belast.injuries_history for select to authenticated
+  using ((select auth.uid()) = user_id);
+drop policy if exists "Brukere ser egen historikk (dagsregistreringer)" on belast.daily_entries_history;
+create policy "Brukere ser egen historikk (dagsregistreringer)"
+  on belast.daily_entries_history for select to authenticated
+  using ((select auth.uid()) = user_id);
+
+-- Tilganger (minste privilegium)
+revoke all on belast.sessions, belast.injuries, belast.daily_entries,
+  belast.sessions_history, belast.injuries_history, belast.daily_entries_history,
+  belast.day_entries, belast.categories, belast.week_plans,
+  belast.day_entries_history, belast.categories_history, belast.week_plans_history
+from anon;
+
+revoke insert, update, delete on
+  belast.sessions_history, belast.injuries_history, belast.daily_entries_history,
+  belast.day_entries_history, belast.categories_history, belast.week_plans_history
+from authenticated;
+
+grant select, insert, update, delete on
+  belast.sessions, belast.injuries, belast.daily_entries, belast.categories
+to authenticated;
+grant select on
+  belast.sessions_history, belast.injuries_history, belast.daily_entries_history
+to authenticated;
+
+-- v2 Realtime-publikasjon
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'belast' and tablename = 'sessions'
+  ) then
+    alter publication supabase_realtime add table belast.sessions;
+  end if;
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'belast' and tablename = 'injuries'
+  ) then
+    alter publication supabase_realtime add table belast.injuries;
+  end if;
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'belast' and tablename = 'daily_entries'
+  ) then
+    alter publication supabase_realtime add table belast.daily_entries;
+  end if;
+end $$;
+
+-- 8. GDPR-sletting (art. 17)
+create or replace function belast.delete_all_my_v2_data()
+returns void
+language sql
+security definer
+set search_path = ''
+as $$
+  delete from belast.sessions              where user_id = (select auth.uid());
+  delete from belast.sessions_history      where user_id = (select auth.uid());
+  delete from belast.injuries              where user_id = (select auth.uid());
+  delete from belast.injuries_history      where user_id = (select auth.uid());
+  delete from belast.daily_entries         where user_id = (select auth.uid());
+  delete from belast.daily_entries_history where user_id = (select auth.uid());
+  delete from belast.categories            where user_id = (select auth.uid());
+  delete from belast.categories_history    where user_id = (select auth.uid());
+$$;
+
+create or replace function belast.delete_all_my_data()
+returns void
+language sql
+security definer
+set search_path = ''
+as $$
+  delete from belast.sessions               where user_id = (select auth.uid());
+  delete from belast.sessions_history       where user_id = (select auth.uid());
+  delete from belast.injuries               where user_id = (select auth.uid());
+  delete from belast.injuries_history       where user_id = (select auth.uid());
+  delete from belast.daily_entries          where user_id = (select auth.uid());
+  delete from belast.daily_entries_history  where user_id = (select auth.uid());
+  delete from belast.categories             where user_id = (select auth.uid());
+  delete from belast.categories_history     where user_id = (select auth.uid());
+  delete from belast.day_entries            where user_id = (select auth.uid());
+  delete from belast.day_entries_history    where user_id = (select auth.uid());
+  delete from belast.week_plans             where user_id = (select auth.uid());
+  delete from belast.week_plans_history     where user_id = (select auth.uid());
+$$;
+
+revoke execute on function belast.archive_row_version() from public, anon, authenticated;
+revoke execute on function belast.set_valid_from() from public, anon, authenticated;
+revoke execute on function belast.delete_all_my_v2_data() from public, anon;
+revoke execute on function belast.delete_all_my_data() from public, anon;
+grant execute on function belast.delete_all_my_v2_data() to authenticated;
+grant execute on function belast.delete_all_my_data() to authenticated;
 
 -- ============================================================================
 -- Ferdig! Etter dette:

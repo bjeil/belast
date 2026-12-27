@@ -90,6 +90,8 @@ export interface DayEntry {
 
 export interface AppSettings {
   theme: 'dark' | 'light';
+  missingDayStartDate?: string;
+  lastDurationByActivity?: Record<string, number>;
 }
 
 export type StatsWindow = 7 | 30 | 90 | 'all';

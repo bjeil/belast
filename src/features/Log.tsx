@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   addDays,
   addMonths,
@@ -12,6 +12,7 @@ import {
 import { nb } from 'date-fns/locale';
 import type {
   ActivityType,
+  AppSettings,
   BodyPart,
   Category,
   DailyEntry,
@@ -24,15 +25,19 @@ import {
   deleteInjury,
   deleteSession,
   getAllV2Data,
+  getSettings,
   saveDailyEntry,
   saveInjury,
   saveSession,
+  saveSettings,
   setRestDay
 } from '../lib/db';
 import { syncManager } from '../lib/sync';
 import { makeUuid } from '../lib/migrationSplit';
 import {
+  deriveMissingStartDate,
   getDayStatus,
+  getMissingFieldsForDay,
   groupV2ByDate,
   isEffectiveRestDay,
   type DayStatus
@@ -55,6 +60,7 @@ interface LogProps {
 }
 
 const DURATION_PRESETS = [30, 60, 90, 120];
+const SLEEP_HOUR_PRESETS = [6, 7, 8, 9, 10];
 
 const STATUS_BADGE: Record<DayStatus, { label: string; cls: string }> = {
   complete: { label: 'Fullført', cls: 'bg-cal-complete text-black' },
@@ -65,12 +71,13 @@ const STATUS_BADGE: Record<DayStatus, { label: string; cls: string }> = {
 };
 
 export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
-  const [selectedDate, setSelectedDate] = useState(() => initialDate ?? todayISO());
-  const [month, setMonth] = useState(() =>
-    startOfMonth(parseDay(initialDate ?? todayISO()))
-  );
+  const today = todayISO();
+  const safeInitial = initialDate && initialDate <= today ? initialDate : today;
+  const [selectedDate, setSelectedDate] = useState(safeInitial);
+  const [month, setMonth] = useState(() => startOfMonth(parseDay(safeInitial)));
   const [data, setData] = useState<V2Data>({ sessions: [], injuries: [], dailyEntries: [] });
   const [categories, setCategories] = useState<Category[]>([]);
+  const [settings, setSettings] = useState<AppSettings>({ theme: 'dark' });
 
   // Økt-skjema
   const [showSessionForm, setShowSessionForm] = useState(false);
@@ -78,6 +85,7 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
   const [sessActivity, setSessActivity] = useState<ActivityType>('');
   const [sessRpe, setSessRpe] = useState(5);
   const [sessDuration, setSessDuration] = useState<number | undefined>(60);
+  const [sessDurationErr, setSessDurationErr] = useState('');
   const [sessNote, setSessNote] = useState('');
   const [sessMsg, setSessMsg] = useState('');
   const [confirmDeleteSessionId, setConfirmDeleteSessionId] = useState<string | null>(null);
@@ -91,29 +99,36 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
   const [injMsg, setInjMsg] = useState('');
   const [confirmDeleteInjuryId, setConfirmDeleteInjuryId] = useState<string | null>(null);
 
-  // Daglig-skjema
+  // Daglig-skjema (beskyttet mot overskriving når bruker har ulagrede endringer)
   const [dailySleepScore, setDailySleepScore] = useState<number | undefined>(undefined);
   const [dailySleepHours, setDailySleepHours] = useState<number | undefined>(undefined);
   const [dailyNutritionScore, setDailyNutritionScore] = useState<number | undefined>(undefined);
   const [dailyNote, setDailyNote] = useState('');
+  const [dailyDirty, setDailyDirty] = useState(false);
   const [dailyMsg, setDailyMsg] = useState('');
+  const lastLoadedDateRef = useRef<string>('');
 
-  const reload = async () => {
-    const [nextData, nextCats] = await Promise.all([getAllV2Data(), getAllCategories()]);
+  const reload = useCallback(async () => {
+    const [nextData, nextCats, nextSettings] = await Promise.all([
+      getAllV2Data(),
+      getAllCategories(),
+      getSettings()
+    ]);
     setData(nextData);
     setCategories(nextCats);
-  };
+    setSettings(nextSettings);
+  }, []);
 
   useEffect(() => {
     void reload();
-  }, [refreshKey]);
+  }, [refreshKey, reload]);
 
   useEffect(() => {
-    if (initialDate) {
+    if (initialDate && initialDate <= today) {
       setSelectedDate(initialDate);
       setMonth(startOfMonth(parseDay(initialDate)));
     }
-  }, [initialDate]);
+  }, [initialDate, today]);
 
   const activityCategories = useMemo(
     () =>
@@ -130,12 +145,40 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
     [categories]
   );
 
+  // Inkluder utgått kategori hvis brukeren redigerer en eldre post
+  const sessionActivityOptions = useMemo(() => {
+    if (sessActivity && !activityCategories.some((c) => c.key === sessActivity)) {
+      const info = categoryLabel(categories, 'activity', sessActivity);
+      return [
+        ...activityCategories,
+        { key: sessActivity, label: info.archived ? info.label : `${info.label} (utgått)`, archived: true }
+      ];
+    }
+    return activityCategories.map((c) => ({ key: c.key, label: c.label, archived: false }));
+  }, [activityCategories, categories, sessActivity]);
+
+  const injuryBodyPartOptions = useMemo(() => {
+    if (injBodyPart && !bodyPartCategories.some((c) => c.key === injBodyPart)) {
+      const info = categoryLabel(categories, 'body_part', injBodyPart);
+      return [
+        ...bodyPartCategories,
+        { key: injBodyPart, label: info.archived ? info.label : `${info.label} (utgått)`, archived: true }
+      ];
+    }
+    return bodyPartCategories.map((c) => ({ key: c.key, label: c.label, archived: false }));
+  }, [bodyPartCategories, categories, injBodyPart]);
+
   const defaultActivity = activityCategories[0]?.key ?? 'trening_akademi';
   const defaultBodyPart = bodyPartCategories[0]?.key ?? 'annet';
 
   const { sessionsByDate, injuriesByDate, dailyByDate } = useMemo(
     () => groupV2ByDate(data),
     [data]
+  );
+
+  const missingStartDate = useMemo(
+    () => deriveMissingStartDate(data, settings.missingDayStartDate),
+    [data, settings.missingDayStartDate]
   );
 
   const daySessions = useMemo(
@@ -148,36 +191,65 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
   );
   const dayDaily = useMemo(() => dailyByDate.get(selectedDate), [dailyByDate, selectedDate]);
   const isRest = isEffectiveRestDay(daySessions, dayDaily);
-  const today = todayISO();
-  const dayStatus = getDayStatus(selectedDate, daySessions, dayInjuries, dayDaily, today);
+  const dayStatus = getDayStatus(selectedDate, daySessions, dayInjuries, dayDaily, today, missingStartDate);
+  const missingFields = useMemo(
+    () => (dayStatus === 'incomplete' ? getMissingFieldsForDay(selectedDate, daySessions, dayDaily) : []),
+    [dayStatus, selectedDate, daySessions, dayDaily]
+  );
 
-  // Synk daglig-skjema når valgt dag eller innlastede data endres
+  // Nylige økt-maler for hurtiggjentakelse
+  const recentSessionPresets = useMemo(() => {
+    const seen = new Set<string>();
+    const out: SessionEntry[] = [];
+    for (let i = data.sessions.length - 1; i >= 0 && out.length < 3; i--) {
+      const s = data.sessions[i];
+      if (!s.activity || seen.has(s.activity)) continue;
+      if (!activityCategories.some((c) => c.key === s.activity)) continue;
+      seen.add(s.activity);
+      out.push(s);
+    }
+    return out;
+  }, [data.sessions, activityCategories]);
+
+  // Gårsdagens skader som ikke er logget på valgt dag ennå (1-trykks videreføring)
+  const carryOverInjuries = useMemo(() => {
+    const prevDate = toISODate(addDays(parseDay(selectedDate), -1));
+    const prev = injuriesByDate.get(prevDate) ?? [];
+    const currentParts = new Set(dayInjuries.map((i) => i.bodyPart));
+    return prev.filter((p) => !currentParts.has(p.bodyPart));
+  }, [injuriesByDate, selectedDate, dayInjuries]);
+
+  // Synk daglig-skjema ved datobytte, eller fra skyen når brukeren ikke har ulagrede endringer
   useEffect(() => {
+    const dateChanged = lastLoadedDateRef.current !== selectedDate;
+    if (!dateChanged && dailyDirty) return;
+    lastLoadedDateRef.current = selectedDate;
     setDailySleepScore(dayDaily?.sleepScore);
     setDailySleepHours(dayDaily?.sleepHours);
     setDailyNutritionScore(dayDaily?.nutritionScore);
     setDailyNote(dayDaily?.note ?? '');
-  }, [selectedDate, dayDaily?.updatedAt]);
+    if (dateChanged) setDailyDirty(false);
+  }, [selectedDate, dayDaily, dailyDirty]);
 
-  // Nullstill skjema-meldinger og valgt redigering når bruker bytter dato
-  const resetSessionForm = () => {
+  const resetSessionForm = useCallback(() => {
     setShowSessionForm(false);
     setEditingSessionId(null);
     setSessActivity(defaultActivity);
     setSessRpe(5);
-    setSessDuration(60);
+    setSessDuration(settings.lastDurationByActivity?.[defaultActivity] ?? 60);
+    setSessDurationErr('');
     setSessNote('');
     setConfirmDeleteSessionId(null);
-  };
+  }, [defaultActivity, settings.lastDurationByActivity]);
 
-  const resetInjuryForm = () => {
+  const resetInjuryForm = useCallback(() => {
     setShowInjuryForm(false);
     setEditingInjuryId(null);
     setInjBodyPart(defaultBodyPart);
     setInjPain(3);
     setInjNote('');
     setConfirmDeleteInjuryId(null);
-  };
+  }, [defaultBodyPart]);
 
   useEffect(() => {
     resetSessionForm();
@@ -202,8 +274,16 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
   };
 
   const selectDate = (iso: string) => {
+    if (iso > today) return;
     setSelectedDate(iso);
     setMonth(startOfMonth(parseDay(iso)));
+  };
+
+  const pickSessionActivity = (key: ActivityType) => {
+    setSessActivity(key);
+    if (!editingSessionId && settings.lastDurationByActivity?.[key] != null) {
+      setSessDuration(settings.lastDurationByActivity[key]);
+    }
   };
 
   // --- Økter ---
@@ -213,21 +293,43 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
       flash(setSessMsg, 'Velg en aktivitetstype.');
       return;
     }
+    if (sessDuration !== undefined) {
+      if (!Number.isFinite(sessDuration) || sessDuration < 1 || sessDuration > 360) {
+        setSessDurationErr('Varighet må være mellom 1 og 360 min (eller la feltet stå tomt).');
+        return;
+      }
+    }
+    setSessDurationErr('');
+
     const existing = editingSessionId
       ? daySessions.find((s) => s.id === editingSessionId)
       : undefined;
+    const roundedDur = sessDuration !== undefined ? Math.round(sessDuration) : undefined;
     const entry: SessionEntry = {
       id: existing?.id ?? makeUuid(),
       date: selectedDate,
       activity,
       rpe: sessRpe,
-      durationMin: sessDuration != null && sessDuration >= 0 ? Math.round(sessDuration) : undefined,
+      durationMin: roundedDur,
       note: sessNote.trim() || undefined,
       updatedAt: new Date().toISOString()
     };
     const wasRest = isRest;
-    // saveSession() fjerner automatisk restDay=true i samme transaksjon
     await saveSession(entry);
+
+    // Husk siste varighet per aktivitetstype
+    if (roundedDur !== undefined) {
+      const nextSettings: AppSettings = {
+        ...settings,
+        lastDurationByActivity: {
+          ...(settings.lastDurationByActivity ?? {}),
+          [activity]: roundedDur
+        }
+      };
+      setSettings(nextSettings);
+      await saveSettings(nextSettings);
+    }
+
     resetSessionForm();
     await reload();
     onSaved();
@@ -242,12 +344,24 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
     );
   };
 
+  const applySessionPreset = (preset: SessionEntry) => {
+    setShowSessionForm(true);
+    setEditingSessionId(null);
+    setSessActivity(preset.activity);
+    setSessRpe(preset.rpe);
+    setSessDuration(preset.durationMin ?? 60);
+    setSessDurationErr('');
+    setSessNote('');
+    setSessMsg('');
+  };
+
   const startEditSession = (s: SessionEntry) => {
     setShowSessionForm(true);
     setEditingSessionId(s.id);
     setSessActivity(s.activity);
     setSessRpe(s.rpe);
     setSessDuration(s.durationMin);
+    setSessDurationErr('');
     setSessNote(s.note ?? '');
     setConfirmDeleteSessionId(null);
   };
@@ -300,6 +414,15 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
     flash(setInjMsg, existing ? 'Skade oppdatert ✔' : 'Skade lagret ✔');
   };
 
+  const startCarryOverInjury = (prev: InjuryEntry) => {
+    setShowInjuryForm(true);
+    setEditingInjuryId(null);
+    setInjBodyPart(prev.bodyPart);
+    setInjPain(prev.pain);
+    setInjNote('');
+    setInjMsg('');
+  };
+
   const startEditInjury = (i: InjuryEntry) => {
     setShowInjuryForm(true);
     setEditingInjuryId(i.id);
@@ -332,6 +455,7 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
       updatedAt: new Date().toISOString()
     };
     await saveDailyEntry(entry);
+    setDailyDirty(false);
     await reload();
     onSaved();
     void syncManager.sync();
@@ -347,15 +471,12 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
     return days;
   }, [month]);
 
-  const dayCellClass = (iso: string): string => {
-    const s = sessionsByDate.get(iso) ?? [];
-    const inj = injuriesByDate.get(iso) ?? [];
-    const d = dailyByDate.get(iso);
-    const status = getDayStatus(iso, s, inj, d, today);
+  const showTodayButton =
+    selectedDate !== today || !isSameMonth(month, startOfMonth(new Date()));
 
+  const dayCellClass = (iso: string, status: DayStatus, hasInjury: boolean): string => {
     const base =
       'relative flex h-11 items-center justify-center rounded-xl text-sm transition-colors';
-    const hasInjury = inj.length > 0;
     const isSelected = iso === selectedDate;
     const injuryRing = hasInjury ? 'ring-2 ring-app-pain-soft' : '';
     const selectedRing = isSelected
@@ -372,7 +493,7 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
     } else if (status === 'missing') {
       bgClass = 'bg-cal-missing text-white font-medium';
     } else if (status === 'future') {
-      bgClass = 'opacity-40 text-app-text/70';
+      bgClass = 'opacity-35 text-app-text/60 cursor-not-allowed';
     } else {
       bgClass = isToday(iso)
         ? 'font-bold text-app-gold hover:bg-app-hover/10'
@@ -387,18 +508,31 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
     <div className="space-y-4">
       {/* Kalender */}
       <Card>
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mb-3 flex items-center justify-between gap-2">
           <button
+            type="button"
             className="btn-ghost px-3 py-1.5"
             onClick={() => setMonth((m) => addMonths(m, -1))}
             aria-label="Forrige måned"
           >
             ←
           </button>
-          <span className="font-display text-sm uppercase tracking-widest text-app-text">
-            {format(month, 'MMMM yyyy', { locale: nb })}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="font-display text-sm uppercase tracking-widest text-app-text">
+              {format(month, 'MMMM yyyy', { locale: nb })}
+            </span>
+            {showTodayButton && (
+              <button
+                type="button"
+                onClick={() => selectDate(today)}
+                className="rounded-md border border-app-gold/40 bg-app-gold/15 px-2 py-0.5 text-[11px] font-semibold text-app-gold hover:bg-app-gold/25"
+              >
+                I dag
+              </button>
+            )}
+          </div>
           <button
+            type="button"
             className="btn-ghost px-3 py-1.5"
             onClick={() => setMonth((m) => addMonths(m, 1))}
             disabled={isSameMonth(month, startOfMonth(new Date()))}
@@ -417,17 +551,29 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
         <div className="grid grid-cols-7 gap-1">
           {calendarDays.map((d) => {
             const iso = toISODate(d);
-            const hasInj = (injuriesByDate.get(iso)?.length ?? 0) > 0;
+            const s = sessionsByDate.get(iso) ?? [];
+            const inj = injuriesByDate.get(iso) ?? [];
+            const daily = dailyByDate.get(iso);
+            const status = getDayStatus(iso, s, inj, daily, today, missingStartDate);
+            const hasInj = inj.length > 0;
+            const isFutureDay = iso > today;
+            const statusLabel = STATUS_BADGE[status].label;
             return (
               <button
                 key={iso}
+                type="button"
+                disabled={isFutureDay}
                 onClick={() => selectDate(iso)}
-                className={dayCellClass(iso)}
-                aria-label={formatDayLong(iso)}
+                aria-pressed={iso === selectedDate}
+                aria-label={`${formatDayLong(iso)}, ${statusLabel}${hasInj ? ', skade registrert' : ''}`}
+                className={dayCellClass(iso, status, hasInj)}
               >
                 {format(d, 'd')}
                 {hasInj && (
-                  <span className="absolute bottom-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-app-pain-soft" />
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-app-pain-soft"
+                  />
                 )}
               </button>
             );
@@ -451,13 +597,20 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
       </Card>
 
       {/* Valgt dag header */}
-      <div className="flex items-center justify-between gap-2 px-1">
-        <h2 className="font-display text-sm uppercase tracking-wider text-app-text">
-          {formatDayLong(selectedDate)}
-        </h2>
-        <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badge.cls}`}>
-          {badge.label}
-        </span>
+      <div className="space-y-1 px-1">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-display text-sm uppercase tracking-wider text-app-text">
+            {formatDayLong(selectedDate)}
+          </h2>
+          <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badge.cls}`}>
+            {badge.label}
+          </span>
+        </div>
+        {missingFields.length > 0 && (
+          <p className="text-xs text-amber-600 dark:text-amber-400">
+            Mangler: {missingFields.join(', ')}
+          </p>
+        )}
       </div>
 
       {/* 1. Økter */}
@@ -475,7 +628,7 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
           )}
         </div>
 
-        {/* Hviledag-banner (kun når ingen økter finnes) */}
+        {/* Hviledag-banner */}
         {isRest && (
           <div className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-app-border/20 bg-app-hover/10 px-3 py-2.5">
             <div>
@@ -554,14 +707,38 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
           </div>
         )}
 
-        {/* Skjema for ny/redigert økt (ekspanderbart) */}
+        {/* Skjema for ny/redigert økt */}
         {!showSessionForm ? (
-          <div className="space-y-2">
+          <div className="space-y-2.5">
+            {recentSessionPresets.length > 0 && (
+              <div>
+                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-app-text/45">
+                  Gjenta nylig økt
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {recentSessionPresets.map((p) => {
+                    const label = categoryLabel(categories, 'activity', p.activity).label;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => applySessionPreset(p)}
+                        className="chip border-app-border/20 px-2.5 py-1 text-xs text-app-text/80 hover:border-app-gold/50 hover:text-app-gold"
+                      >
+                        ↻ {label}
+                        {p.durationMin ? ` · ${p.durationMin}m` : ''}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             {sessMsg && <p className="text-center text-xs font-medium text-app-gold">{sessMsg}</p>}
             <button
               type="button"
               onClick={() => {
                 setSessMsg('');
+                setSessDuration(settings.lastDurationByActivity?.[defaultActivity] ?? 60);
                 setShowSessionForm(true);
               }}
               className="btn-primary w-full"
@@ -576,13 +753,13 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
             </p>
 
             <div className="flex flex-wrap gap-2">
-              {activityCategories.map((c) => {
+              {sessionActivityOptions.map((c) => {
                 const active = sessActivity === c.key;
                 return (
                   <button
                     key={c.key}
                     type="button"
-                    onClick={() => setSessActivity(c.key)}
+                    onClick={() => pickSessionActivity(c.key)}
                     aria-pressed={active}
                     className={`chip ${
                       active
@@ -635,7 +812,10 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
                     <button
                       key={min}
                       type="button"
-                      onClick={() => setSessDuration(active ? undefined : min)}
+                      onClick={() => {
+                        setSessDurationErr('');
+                        setSessDuration(active ? undefined : min);
+                      }}
                       aria-pressed={active}
                       title={formatDurationHM(min)}
                       className={`chip ${
@@ -655,7 +835,10 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
               >
                 <button
                   type="button"
-                  onClick={() => setSessDuration(Math.max(0, (sessDuration ?? 0) - 10))}
+                  onClick={() => {
+                    setSessDurationErr('');
+                    setSessDuration(Math.max(1, (sessDuration ?? 10) - 10));
+                  }}
                   className="btn-ghost px-3 py-2 text-xs font-semibold"
                   aria-label="Trekk fra 10 minutter"
                 >
@@ -663,20 +846,25 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
                 </button>
                 <input
                   type="number"
-                  min={0}
+                  min={1}
                   max={360}
                   inputMode="numeric"
                   placeholder="min"
-                  title={sessDuration != null ? formatDurationHM(sessDuration) : 'Varighet i minutter'}
+                  aria-label="Varighet i minutter"
+                  aria-invalid={sessDurationErr ? true : undefined}
                   value={sessDuration ?? ''}
-                  onChange={(e) =>
-                    setSessDuration(e.target.value === '' ? undefined : Number(e.target.value))
-                  }
+                  onChange={(e) => {
+                    setSessDurationErr('');
+                    setSessDuration(e.target.value === '' ? undefined : Number(e.target.value));
+                  }}
                   className="w-24 rounded-xl border border-app-border/20 bg-app-surface-deep px-3 py-2 text-center text-sm text-app-text outline-none focus:border-app-gold"
                 />
                 <button
                   type="button"
-                  onClick={() => setSessDuration(Math.min(360, (sessDuration ?? 0) + 10))}
+                  onClick={() => {
+                    setSessDurationErr('');
+                    setSessDuration(Math.min(360, (sessDuration ?? 0) + 10));
+                  }}
                   className="btn-ghost px-3 py-2 text-xs font-semibold"
                   aria-label="Legg til 10 minutter"
                 >
@@ -684,6 +872,11 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
                 </button>
                 <span className="text-xs text-app-text/60">min</span>
               </div>
+              {sessDurationErr && (
+                <p role="alert" className="mt-1.5 text-xs text-app-pain-soft">
+                  {sessDurationErr}
+                </p>
+              )}
             </div>
 
             <input
@@ -711,6 +904,29 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
       {/* 2. Skader */}
       <Card>
         <CardTitle>Skader og vondter</CardTitle>
+
+        {carryOverInjuries.length > 0 && !showInjuryForm && (
+          <div className="mb-3 space-y-1.5">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-app-text/50">
+              Fortsatt vondt fra i går?
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {carryOverInjuries.map((prev) => {
+                const label = categoryLabel(categories, 'body_part', prev.bodyPart).label;
+                return (
+                  <button
+                    key={prev.id}
+                    type="button"
+                    onClick={() => startCarryOverInjury(prev)}
+                    className="chip border-app-pain-soft/45 px-2.5 py-1 text-xs text-app-pain-soft hover:bg-app-pain-soft/15"
+                  >
+                    + {label} (var {prev.pain}/10)
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {dayInjuries.length > 0 && (
           <div className="mb-4 space-y-2">
@@ -769,7 +985,7 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
           </div>
         )}
 
-        {/* Skjema for ny/redigert skade (ekspanderbart) */}
+        {/* Skjema for ny/redigert skade */}
         {!showInjuryForm ? (
           <div className="space-y-2">
             {injMsg && <p className="text-center text-xs font-medium text-app-gold">{injMsg}</p>}
@@ -796,7 +1012,7 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
               className="w-full rounded-xl border border-app-border/20 bg-app-surface-deep px-3 py-2 text-sm text-app-text outline-none focus:border-app-gold"
               aria-label="Kroppsdel"
             >
-              {bodyPartCategories.map((b) => (
+              {injuryBodyPartOptions.map((b) => (
                 <option key={b.key} value={b.key}>
                   {b.label}
                 </option>
@@ -847,9 +1063,16 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
         )}
       </Card>
 
-      {/* 3. Daglig logging (nederst) */}
+      {/* 3. Daglig logging */}
       <Card>
-        <CardTitle>Daglig logging</CardTitle>
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <CardTitle className="mb-0">Daglig logging</CardTitle>
+          {dailyDirty && (
+            <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-500 dark:text-amber-400">
+              Ulagrede endringer
+            </span>
+          )}
+        </div>
 
         <div className="space-y-5">
           <div>
@@ -866,7 +1089,16 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
             </div>
             <Slider
               value={dailySleepScore ?? 7}
-              onChange={setDailySleepScore}
+              onChange={(v) => {
+                setDailySleepScore(v);
+                setDailyDirty(true);
+              }}
+              onInteract={(v) => {
+                if (dailySleepScore === undefined) {
+                  setDailySleepScore(v);
+                  setDailyDirty(true);
+                }
+              }}
               variant="sleep"
               ariaLabel="Søvnkvalitet"
             />
@@ -874,7 +1106,10 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
               <span>1 · Dårlig</span>
               <button
                 type="button"
-                onClick={() => setDailySleepScore(undefined)}
+                onClick={() => {
+                  setDailySleepScore(undefined);
+                  setDailyDirty(true);
+                }}
                 className="text-app-text/50 underline hover:text-app-text/70"
               >
                 Fjern
@@ -892,11 +1127,40 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
                 {dailySleepHours != null ? `${dailySleepHours} t` : '–'}
               </span>
             </div>
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {SLEEP_HOUR_PRESETS.map((h) => (
+                <button
+                  key={h}
+                  type="button"
+                  onClick={() => {
+                    setDailySleepHours(h);
+                    setDailyDirty(true);
+                  }}
+                  aria-pressed={dailySleepHours === h}
+                  className={`chip px-2.5 py-1 text-xs ${
+                    dailySleepHours === h
+                      ? 'border-app-sleep bg-app-sleep/20 text-app-sleep'
+                      : 'border-app-border/20 text-app-text/70'
+                  }`}
+                >
+                  {h} t
+                </button>
+              ))}
+            </div>
             <Slider
               value={dailySleepHours ?? 8}
               min={0}
               max={12}
-              onChange={setDailySleepHours}
+              onChange={(v) => {
+                setDailySleepHours(v);
+                setDailyDirty(true);
+              }}
+              onInteract={(v) => {
+                if (dailySleepHours === undefined) {
+                  setDailySleepHours(v);
+                  setDailyDirty(true);
+                }
+              }}
               variant="sleep"
               ariaLabel="Søvnlengde i timer"
             />
@@ -904,7 +1168,10 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
               <span>0 t</span>
               <button
                 type="button"
-                onClick={() => setDailySleepHours(undefined)}
+                onClick={() => {
+                  setDailySleepHours(undefined);
+                  setDailyDirty(true);
+                }}
                 className="text-app-text/50 underline hover:text-app-text/70"
               >
                 Fjern
@@ -927,7 +1194,16 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
             </div>
             <Slider
               value={dailyNutritionScore ?? 7}
-              onChange={setDailyNutritionScore}
+              onChange={(v) => {
+                setDailyNutritionScore(v);
+                setDailyDirty(true);
+              }}
+              onInteract={(v) => {
+                if (dailyNutritionScore === undefined) {
+                  setDailyNutritionScore(v);
+                  setDailyDirty(true);
+                }
+              }}
               variant="nutrition"
               ariaLabel="Næringskvalitet"
             />
@@ -935,7 +1211,10 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
               <span>1 · Dårlig</span>
               <button
                 type="button"
-                onClick={() => setDailyNutritionScore(undefined)}
+                onClick={() => {
+                  setDailyNutritionScore(undefined);
+                  setDailyDirty(true);
+                }}
                 className="text-app-text/50 underline hover:text-app-text/70"
               >
                 Fjern
@@ -952,7 +1231,10 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
               rows={2}
               placeholder="F.eks. dagsform eller annet verdt å notere"
               value={dailyNote}
-              onChange={(e) => setDailyNote(e.target.value)}
+              onChange={(e) => {
+                setDailyNote(e.target.value);
+                setDailyDirty(true);
+              }}
               className="w-full rounded-xl border border-app-border/20 bg-app-surface-deep px-3 py-2 text-sm text-app-text outline-none placeholder:text-app-text/35 focus:border-app-gold"
             />
           </div>

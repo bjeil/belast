@@ -1,4 +1,4 @@
-import type { Category, DailyEntry, InjuryEntry, PainEntry, SessionEntry } from './types';
+import type { Category, DailyEntry, InjuryEntry, SessionEntry } from './types';
 
 /** Supabase-rad for tabellen `belast.sessions`. */
 export interface SessionRow {
@@ -153,32 +153,6 @@ export function rowToCategory(row: CategoryRow): Category {
   };
 }
 
-/**
- * Robust dyp-sammenligning av vilkårlige verdier (objekter, arrayer, primitiver).
- * Rekkefølgen på nøkler i objekter er irrelevant (Postgres jsonb sorterer alfabetisk).
- */
-export function deepEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (typeof a !== typeof b) return false;
-  if (a === null || b === null) return false;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b)) return false;
-    if (a.length !== b.length) return false;
-    return a.every((item, i) => deepEqual(item, b[i]));
-  }
-  if (typeof a === 'object' && typeof b === 'object') {
-    const aKeys = Object.keys(a as Record<string, unknown>);
-    const bKeys = Object.keys(b as Record<string, unknown>);
-    if (aKeys.length !== bKeys.length) return false;
-    return aKeys.every(
-      (k) =>
-        Object.prototype.hasOwnProperty.call(b, k) &&
-        deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])
-    );
-  }
-  return false;
-}
-
 const normNote = (n?: string | null): string | null => (n && n.trim() ? n.trim() : null);
 
 export function sameSessionContent(a: SessionEntry, b: SessionEntry): boolean {
@@ -221,14 +195,4 @@ export function sameCategoryContent(a: Category, b: Category): boolean {
   );
 }
 
-/** Typesikker cast for pains fra legacy jsonb-backups (validerer struktur). */
-export function parsePains(raw: unknown): PainEntry[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(
-    (p): p is PainEntry =>
-      !!p &&
-      typeof p === 'object' &&
-      typeof (p as PainEntry).bodyPart === 'string' &&
-      typeof (p as PainEntry).level === 'number'
-  );
-}
+

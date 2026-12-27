@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  deriveMissingStartDate,
+  earliestLoggedDate,
   getCompleteDates,
   getDayStatus,
   getIncompleteActionDays,
+  getMissingFieldsForDay,
   isEffectiveRestDay
 } from '../src/lib/completeness';
 import type { DailyEntry, InjuryEntry, SessionEntry, V2Data } from '../src/lib/types';
@@ -113,5 +116,33 @@ describe('getIncompleteActionDays & getCompleteDates', () => {
       { date: '2026-12-22', status: 'missing' }
     ]);
     expect(getCompleteDates(data, '2026-12-25')).toEqual(['2026-12-24']);
+  });
+
+  it('utleder startdato dynamisk og lister manglende felter', () => {
+    const empty: V2Data = { sessions: [], injuries: [], dailyEntries: [] };
+    expect(earliestLoggedDate(empty)).toBeNull();
+    expect(deriveMissingStartDate(empty)).toBeNull();
+    expect(deriveMissingStartDate(empty, '2026-12-20')).toBe('2026-12-20');
+    expect(getDayStatus('2026-12-20', [], [], undefined, '2026-12-25', null)).toBe('empty');
+
+    const withOne: V2Data = {
+      sessions: [makeSession('2026-12-23')],
+      injuries: [],
+      dailyEntries: []
+    };
+    expect(deriveMissingStartDate(withOne)).toBe('2026-12-23');
+    expect(getIncompleteActionDays(withOne, 5, new Date('2026-12-25T12:00:00'), '2026-12-23')).toEqual([
+      { date: '2026-12-24', status: 'missing' },
+      { date: '2026-12-23', status: 'incomplete' }
+    ]);
+
+    expect(getMissingFieldsForDay('2026-12-25', [], undefined)).toEqual([
+      'økt eller hviledag',
+      'søvnkvalitet',
+      'næringskvalitet'
+    ]);
+    expect(getMissingFieldsForDay('2026-12-26', [makeSession('2026-12-26')], makeDaily('2026-12-26', { sleepScore: 8, nutritionScore: 7 }))).toEqual([
+      'søvnlengde (timer)'
+    ]);
   });
 });

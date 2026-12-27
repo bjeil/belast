@@ -117,23 +117,94 @@ describe('backup roundtrip (v4 + legacy v1–v3)', () => {
     expect(parsed.dailyEntries[0].restDay).toBe(false);
   });
 
-  it('avviser ugyldige filer', () => {
+  it('avviser ugyldige filer og ugyldige feltverdier', () => {
     expect(() => parseBackup('{"format":"nope"}')).toThrow();
     expect(() => parseBackup('ikke json')).toThrow();
+    expect(() =>
+      parseBackup(
+        JSON.stringify({
+          format: 'belast-backup',
+          version: 4,
+          sessions: [{ id: 's1', date: '2026-12-26', activity: 'kamp', rpe: 99 }],
+          injuries: [],
+          dailyEntries: []
+        })
+      )
+    ).toThrow(/RPE/);
+    expect(() =>
+      parseBackup(
+        JSON.stringify({
+          format: 'belast-backup',
+          version: 4,
+          sessions: [],
+          injuries: [],
+          dailyEntries: [{ id: 'd1', date: '2026-12-26', sleepHours: 20, restDay: false }]
+        })
+      )
+    ).toThrow(/søvnlengde/);
+  });
+
+  it('gir deterministiske id-er ved gjentatt import av eldre backup', () => {
+    const legacyV3 = JSON.stringify({
+      format: 'belast-backup',
+      version: 3,
+      entries: [
+        {
+          id: '2026-12-01',
+          date: '2026-12-01',
+          activities: ['trening_hana'],
+          load: 7,
+          durationMin: 90,
+          pains: [{ bodyPart: 'kne', level: 3 }],
+          updatedAt: '2026-12-01T20:00:00.000Z'
+        }
+      ]
+    });
+    const a = parseBackup(legacyV3);
+    const b = parseBackup(legacyV3);
+    expect(a.sessions[0].id).toBe(b.sessions[0].id);
+    expect(a.injuries[0].id).toBe(b.injuries[0].id);
+    expect(a.dailyEntries[0].id).toBe(b.dailyEntries[0].id);
   });
 });
 
 describe('buildCsv (v2)', () => {
-  it('inkluderer økt, skade, sRPE AU og søvntimer', () => {
-    const csv = buildCsv(v2Data, categories);
+  it('inkluderer egen Dag-rad, økt, skade, sRPE AU, søvntimer og bevarer daglig notat', () => {
+    const withDailyNote: V2Data = {
+      ...v2Data,
+      dailyEntries: [{ ...v2Data.dailyEntries[0], note: 'Daglig notat' }]
+    };
+    const csv = buildCsv(withDailyNote, categories);
     expect(csv).toContain('sRPE (AU)');
     expect(csv).toContain('Søvn (timer)');
+    expect(csv).toContain('"Dag"');
+    expect(csv).toContain('"Daglig notat"');
+    expect(csv).toContain('"God kamp"');
     expect(csv).toContain('"Økt"');
     expect(csv).toContain('"560"'); // 8 * 70
     expect(csv).toContain('"9"'); // sleepHours
     expect(csv).toContain('"Skade"');
     expect(csv).not.toContain('secret-user-uuid');
     expect(csv).not.toContain('@belast.app');
+  });
+
+  it('nøytraliserer formel-injeksjon i CSV-celler', () => {
+    const risky: V2Data = {
+      sessions: [
+        {
+          id: 's-eq',
+          date: '2026-12-26',
+          activity: 'kamp_akademi',
+          rpe: 5,
+          note: '=SUM(A1:A2)',
+          updatedAt: '2026-12-26T12:00:00.000Z'
+        }
+      ],
+      injuries: [],
+      dailyEntries: []
+    };
+    const csv = buildCsv(risky, categories);
+    expect(csv).toContain('"\'=SUM(A1:A2)"');
   });
 
   it('eksporterer kun datoer innenfor filtrert intervall', () => {
