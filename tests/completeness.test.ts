@@ -48,24 +48,21 @@ describe('getDayStatus', () => {
     expect(getDayStatus('2026-12-30', [], [], undefined, '2026-12-25')).toBe('future');
   });
 
-  it('krever IKKE sleepHours før 2026-12-26', () => {
-    const daily = makeDaily('2026-12-25', { sleepScore: 8, nutritionScore: 7 });
-    expect(getDayStatus('2026-12-25', [makeSession('2026-12-25')], [], daily, '2026-12-25')).toBe('complete');
-    expect(getDayStatus('2026-12-25', [], [], { ...daily, restDay: true }, '2026-12-25')).toBe('complete');
+  it('krever IKKE sleepHours på noen dato (før, på eller etter 2026-12-26)', () => {
+    for (const date of ['2026-12-25', '2026-12-26', '2026-12-27']) {
+      const daily = makeDaily(date, { sleepScore: 8, nutritionScore: 7 });
+      expect(getDayStatus(date, [makeSession(date)], [], daily, date)).toBe('complete');
+      expect(getDayStatus(date, [], [], { ...daily, restDay: true }, date)).toBe('complete');
+    }
   });
 
-  it('krever sleepHours fra og med 2026-12-26', () => {
-    const withoutHours = makeDaily('2026-12-26', { sleepScore: 8, nutritionScore: 7 });
-    expect(getDayStatus('2026-12-26', [makeSession('2026-12-26')], [], withoutHours, '2026-12-26')).toBe('incomplete');
-
+  it('godtar sleepHours når oppgitt, inkludert 0', () => {
     const withHours = makeDaily('2026-12-26', { sleepScore: 8, sleepHours: 8, nutritionScore: 7 });
     expect(getDayStatus('2026-12-26', [makeSession('2026-12-26')], [], withHours, '2026-12-26')).toBe('complete');
     expect(getDayStatus('2026-12-26', [], [], { ...withHours, restDay: true }, '2026-12-26')).toBe('complete');
-  });
 
-  it('behandler sleepHours=0 som utfylt verdi (ikke manglende)', () => {
-    const daily = makeDaily('2026-12-26', { sleepScore: 1, sleepHours: 0, nutritionScore: 5, restDay: true });
-    expect(getDayStatus('2026-12-26', [], [], daily, '2026-12-26')).toBe('complete');
+    const withZero = makeDaily('2026-12-26', { sleepScore: 1, sleepHours: 0, nutritionScore: 5, restDay: true });
+    expect(getDayStatus('2026-12-26', [], [], withZero, '2026-12-26')).toBe('complete');
   });
 
   it('markerer tomme tidligere dager fra 2026-11-16 som missing, og før det som empty', () => {
@@ -75,9 +72,12 @@ describe('getDayStatus', () => {
     expect(getDayStatus('2026-12-25', [], [], undefined, '2026-12-25')).toBe('empty');
   });
 
-  it('markerer dag med kun skade eller delvis data som incomplete', () => {
+  it('markerer dag med kun skade, kun sleepHours eller delvis data som incomplete', () => {
     expect(getDayStatus('2026-12-20', [], [makeInjury('2026-12-20')], undefined, '2026-12-25')).toBe('incomplete');
     expect(getDayStatus('2026-12-20', [makeSession('2026-12-20')], [], undefined, '2026-12-25')).toBe('incomplete');
+    expect(
+      getDayStatus('2026-12-26', [], [], makeDaily('2026-12-26', { sleepHours: 8 }), '2026-12-26')
+    ).toBe('incomplete');
     expect(
       getDayStatus('2026-12-20', [], [], makeDaily('2026-12-20', { sleepScore: 7, nutritionScore: 8 }), '2026-12-25')
     ).toBe('incomplete');
@@ -136,13 +136,11 @@ describe('getIncompleteActionDays & getCompleteDates', () => {
       { date: '2026-12-23', status: 'incomplete' }
     ]);
 
-    expect(getMissingFieldsForDay('2026-12-25', [], undefined)).toEqual([
+    expect(getMissingFieldsForDay([], undefined)).toEqual([
       'økt eller hviledag',
       'søvnkvalitet',
       'næringskvalitet'
     ]);
-    expect(getMissingFieldsForDay('2026-12-26', [makeSession('2026-12-26')], makeDaily('2026-12-26', { sleepScore: 8, nutritionScore: 7 }))).toEqual([
-      'søvnlengde (timer)'
-    ]);
+    expect(getMissingFieldsForDay([makeSession('2026-12-26')], makeDaily('2026-12-26', { sleepScore: 8, nutritionScore: 7 }))).toEqual([]);
   });
 });

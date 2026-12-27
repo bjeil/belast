@@ -5,9 +5,6 @@ import type { DailyEntry, InjuryEntry, SessionEntry, V2Data } from './types';
 /** Standard fallback-dato der tomme tidligere dager markeres oransje («mangler logging»). */
 export const MISSING_DAY_START_DATE = '2026-11-16';
 
-/** Fra og med denne datoen kreves også søvnlengde (timer) for at en dag skal være «fullført». */
-export const SLEEP_HOURS_REQUIRED_FROM = '2026-12-26';
-
 export type DayStatus = 'complete' | 'incomplete' | 'missing' | 'empty' | 'future';
 
 /**
@@ -19,13 +16,6 @@ export function isEffectiveRestDay(
   daily: DailyEntry | undefined
 ): boolean {
   return Boolean(daily?.restDay) && sessionsForDay.length === 0;
-}
-
-/**
- * Returnerer hvorvidt dagen krever søvnlengde (timer) for å være fullført.
- */
-export function requiresSleepHours(date: string): boolean {
-  return date >= SLEEP_HOURS_REQUIRED_FROM;
 }
 
 /** Tidligste registrerte dato på tvers av økter, skader og dagsregistreringer. */
@@ -52,7 +42,6 @@ export function deriveMissingStartDate(data: V2Data, overrideStartDate?: string)
 
 /** Returnerer hvilke påkrevde felter som mangler for at dagen skal være «fullført». */
 export function getMissingFieldsForDay(
-  date: string,
   sessionsForDay: SessionEntry[],
   daily: DailyEntry | undefined
 ): string[] {
@@ -61,7 +50,6 @@ export function getMissingFieldsForDay(
     sessionsForDay.length > 0 || isEffectiveRestDay(sessionsForDay, daily);
   if (!hasActivityOrRest) missing.push('økt eller hviledag');
   if (daily?.sleepScore == null) missing.push('søvnkvalitet');
-  if (requiresSleepHours(date) && daily?.sleepHours == null) missing.push('søvnlengde (timer)');
   if (daily?.nutritionScore == null) missing.push('næringskvalitet');
   return missing;
 }
@@ -70,7 +58,7 @@ export function getMissingFieldsForDay(
  * Beregner fullstendighetsstatus for én dato.
  * - future: dato etter i dag
  * - complete (grønn): søvnkvalitet + næringskvalitet + (≥ 1 økt eller hviledag)
- *   (+ søvnlengde i timer fra og med 2026-12-26)
+ *   (søvnlengde i timer er valgfritt)
  * - incomplete (oker): noe data er logget, men ikke komplett
  * - missing (oransje): tidligere dag >= missingStartDate helt uten data
  * - empty: tidligere dag < missingStartDate (eller ingen startdato) uten data, eller i dag uten data
@@ -90,14 +78,8 @@ export function getDayStatus(
   const hasSleepScore = daily?.sleepScore != null;
   const hasNutritionScore = daily?.nutritionScore != null;
   const hasSleepHours = daily?.sleepHours != null;
-  const needsSleepHours = requiresSleepHours(date);
 
-  if (
-    hasActivityOrRest &&
-    hasSleepScore &&
-    hasNutritionScore &&
-    (!needsSleepHours || hasSleepHours)
-  ) {
+  if (hasActivityOrRest && hasSleepScore && hasNutritionScore) {
     return 'complete';
   }
 

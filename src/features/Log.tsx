@@ -193,8 +193,8 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
   const isRest = isEffectiveRestDay(daySessions, dayDaily);
   const dayStatus = getDayStatus(selectedDate, daySessions, dayInjuries, dayDaily, today, missingStartDate);
   const missingFields = useMemo(
-    () => (dayStatus === 'incomplete' ? getMissingFieldsForDay(selectedDate, daySessions, dayDaily) : []),
-    [dayStatus, selectedDate, daySessions, dayDaily]
+    () => (dayStatus === 'incomplete' ? getMissingFieldsForDay(daySessions, dayDaily) : []),
+    [dayStatus, daySessions, dayDaily]
   );
 
   // Nylige økt-maler for hurtiggjentakelse
@@ -1121,7 +1121,7 @@ export default function Log({ onSaved, initialDate, refreshKey }: LogProps) {
           <div>
             <div className="mb-1.5 flex items-center justify-between">
               <p className="text-xs font-semibold uppercase tracking-wider text-app-text/60">
-                Søvnlengde (timer)
+                Søvnlengde (timer, valgfritt)
               </p>
               <span className="font-display text-lg text-app-sleep">
                 {dailySleepHours != null ? `${dailySleepHours} t` : '–'}

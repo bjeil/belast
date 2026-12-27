@@ -14,11 +14,10 @@ Loggfør treningshverdagen
   legger du til en økt på en hviledag, fjernes hviledag automatisk)
 - **Skader og vondter**: egen seksjon for flere kroppsdeler per dag (smertenivå 1–10 + kommentar),
   med 1-trykks videreføring fra gårsdagens registrerte skader
-- **Daglig logging** (nederst): **søvnkvalitet 1–10**, **søvnlengde 0–12 hele timer** (med hurtigvalg `6–10 t`),
+- **Daglig logging** (nederst): **søvnkvalitet 1–10**, **søvnlengde 0–12 hele timer** (valgfritt, med hurtigvalg `6–10 t`),
   **næringskvalitet 1–10** og daglig kommentar. Ulagrede endringer beskyttes mot overskriving ved synk.
 - **Månedskalender**:
-  - Grønn (svart tekst): fullført dag (søvnkvalitet + næring + minst én økt eller hviledag;
-    fra og med **26.12.26** kreves også **søvnlengde i timer**)
+  - Grønn (svart tekst): fullført dag (søvnkvalitet + næring + minst én økt eller hviledag)
   - Oker (mørk gul): ufullstendig logging (med oversikt over hva som mangler på valgt dag)
   - Mørk oransje: tidligere dag uten data (fra første loggede dag, eller egendefinert startdato i Innstillinger)
   - Rød ramme: dag med registrert skade/smerte
